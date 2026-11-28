@@ -1,8 +1,9 @@
 import { useRef, useState, type MouseEvent } from "react"
 import { ArrowUpRight, Menu } from "lucide-react"
+import { Link } from "react-router"
 
 import { BrandLogo } from "@/components/BrandLogo"
-import { Button } from "@/components/ui/button"
+import { Button, buttonVariants } from "@/components/ui/button"
 import {
   Sheet,
   SheetContent,
@@ -12,7 +13,6 @@ import {
   SheetTrigger,
 } from "@/components/ui/sheet"
 import { NAV_LINKS, NAV_SECTION_IDS } from "@/components/landing/landing-data"
-import { PortalAccessDialog } from "@/components/landing/PortalAccessDialog"
 import { useActiveSection } from "@/hooks/use-active-section"
 import { cn } from "@/lib/utils"
 
@@ -72,10 +72,13 @@ export function Navbar() {
         </nav>
 
         <div className="flex items-center gap-2">
-          <PortalAccessDialog size="lg" className="hidden px-4 sm:inline-flex">
+          <Link
+            to="/login"
+            className={cn(buttonVariants({ size: "lg" }), "hidden px-4 sm:inline-flex")}
+          >
             Access Portal
             <ArrowUpRight data-icon="inline-end" aria-hidden="true" />
-          </PortalAccessDialog>
+          </Link>
 
           <Sheet
             open={menuOpen}
@@ -139,10 +142,10 @@ export function Navbar() {
               </nav>
 
               <div className="border-t border-border p-5">
-                <PortalAccessDialog size="xl" className="w-full">
+                <Link to="/login" className={cn(buttonVariants({ size: "xl" }), "w-full")}>
                   Access Portal
                   <ArrowUpRight data-icon="inline-end" aria-hidden="true" />
-                </PortalAccessDialog>
+                </Link>
               </div>
             </SheetContent>
           </Sheet>

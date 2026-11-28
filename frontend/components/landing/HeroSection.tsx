@@ -1,8 +1,8 @@
 import { ArrowDown, ArrowUpRight } from "lucide-react"
+import { Link } from "react-router"
 
 import { buttonVariants } from "@/components/ui/button"
 import { BankingCardVisual } from "@/components/landing/BankingCardVisual"
-import { PortalAccessDialog } from "@/components/landing/PortalAccessDialog"
 import { cn } from "@/lib/utils"
 
 export function HeroSection() {
@@ -61,10 +61,10 @@ export function HeroSection() {
           </p>
 
           <div className="mt-9 flex w-full flex-col gap-3 sm:w-auto sm:flex-row">
-            <PortalAccessDialog size="xl" className="w-full sm:w-auto">
+            <Link to="/login" className={cn(buttonVariants({ size: "xl" }), "w-full sm:w-auto")}>
               Access Portal
               <ArrowUpRight data-icon="inline-end" aria-hidden="true" />
-            </PortalAccessDialog>
+            </Link>
             <a
               href="#features"
               className={cn(

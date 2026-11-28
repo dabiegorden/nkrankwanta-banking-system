@@ -181,4 +181,13 @@
     ::selection {
         @apply bg-primary text-primary-foreground;
     }
+    /* Keep browser autofill on the dark surface instead of a white/yellow fill. */
+    input:-webkit-autofill,
+    input:-webkit-autofill:hover,
+    input:-webkit-autofill:focus {
+        -webkit-text-fill-color: var(--foreground);
+        caret-color: var(--foreground);
+        box-shadow: 0 0 0 1000px var(--elevated) inset;
+        transition: background-color 9999s ease-out 0s;
+    }
 }

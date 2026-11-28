@@ -1,7 +1,9 @@
 import { ArrowUpRight } from "lucide-react"
+import { Link } from "react-router"
 
-import { PortalAccessDialog } from "@/components/landing/PortalAccessDialog"
+import { buttonVariants } from "@/components/ui/button"
 import { Sparkle } from "@/components/landing/Sparkle"
+import { cn } from "@/lib/utils"
 
 export function CTASection() {
   return (
@@ -27,10 +29,10 @@ export function CTASection() {
             through one unified management platform.
           </p>
           <div className="mt-10 flex justify-center">
-            <PortalAccessDialog size="xl" className="w-full sm:w-auto">
+            <Link to="/login" className={cn(buttonVariants({ size: "xl" }), "w-full sm:w-auto")}>
               Access the Management Portal
               <ArrowUpRight data-icon="inline-end" aria-hidden="true" />
-            </PortalAccessDialog>
+            </Link>
           </div>
         </div>
       </div>
