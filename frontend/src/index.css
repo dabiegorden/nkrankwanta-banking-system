@@ -1,13 +1,32 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
-@import "@fontsource-variable/geist";
+@import "@fontsource-variable/inter";
+@import "@fontsource-variable/plus-jakarta-sans";
+
+/*
+ * Nkrankwanta Community Bank Management System — global design system.
+ * Premium dark fintech theme (dark-only). Every page and shadcn/ui component
+ * inherits these tokens; do not introduce per-page themes or hardcoded colors.
+ */
 
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
-    --font-heading: var(--font-sans);
-    --font-sans: 'Geist Variable', sans-serif;
+    --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+    --font-heading: "Plus Jakarta Sans Variable", "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+
+    /* Brand extensions beyond the shadcn semantic set */
+    --color-surface: var(--surface);
+    --color-elevated: var(--elevated);
+    --color-subtle-foreground: var(--subtle-foreground);
+    --color-primary-hover: var(--primary-hover);
+    --color-violet: var(--violet);
+    --color-violet-soft: var(--violet-soft);
+    --color-success: var(--success);
+    --color-warning: var(--warning);
+    --color-info: var(--info);
+
     --color-sidebar-ring: var(--sidebar-ring);
     --color-sidebar-border: var(--sidebar-border);
     --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -48,83 +67,118 @@
     --radius-4xl: calc(var(--radius) * 2.6);
 }
 
-:root {
-    --background: oklch(1 0 0);
-    --foreground: oklch(0.145 0 0);
-    --card: oklch(1 0 0);
-    --card-foreground: oklch(0.145 0 0);
-    --popover: oklch(1 0 0);
-    --popover-foreground: oklch(0.145 0 0);
-    --primary: oklch(0.205 0 0);
-    --primary-foreground: oklch(0.985 0 0);
-    --secondary: oklch(0.97 0 0);
-    --secondary-foreground: oklch(0.205 0 0);
-    --muted: oklch(0.97 0 0);
-    --muted-foreground: oklch(0.556 0 0);
-    --accent: oklch(0.97 0 0);
-    --accent-foreground: oklch(0.205 0 0);
-    --destructive: oklch(0.577 0.245 27.325);
-    --border: oklch(0.922 0 0);
-    --input: oklch(0.922 0 0);
-    --ring: oklch(0.708 0 0);
-    --chart-1: oklch(0.87 0 0);
-    --chart-2: oklch(0.556 0 0);
-    --chart-3: oklch(0.439 0 0);
-    --chart-4: oklch(0.371 0 0);
-    --chart-5: oklch(0.269 0 0);
-    --radius: 0.625rem;
-    --sidebar: oklch(0.985 0 0);
-    --sidebar-foreground: oklch(0.145 0 0);
-    --sidebar-primary: oklch(0.205 0 0);
-    --sidebar-primary-foreground: oklch(0.985 0 0);
-    --sidebar-accent: oklch(0.97 0 0);
-    --sidebar-accent-foreground: oklch(0.205 0 0);
-    --sidebar-border: oklch(0.922 0 0);
-    --sidebar-ring: oklch(0.708 0 0);
+@theme {
+    --animate-float: float 7s ease-in-out infinite;
+    --animate-float-slow: float 9s ease-in-out infinite;
+
+    @keyframes float {
+        0%,
+        100% {
+            transform: translate3d(0, 0, 0);
+        }
+        50% {
+            transform: translate3d(0, -10px, 0);
+        }
+    }
 }
 
-.dark {
-    --background: oklch(0.145 0 0);
-    --foreground: oklch(0.985 0 0);
-    --card: oklch(0.205 0 0);
-    --card-foreground: oklch(0.985 0 0);
-    --popover: oklch(0.205 0 0);
-    --popover-foreground: oklch(0.985 0 0);
-    --primary: oklch(0.922 0 0);
-    --primary-foreground: oklch(0.205 0 0);
-    --secondary: oklch(0.269 0 0);
-    --secondary-foreground: oklch(0.985 0 0);
-    --muted: oklch(0.269 0 0);
-    --muted-foreground: oklch(0.708 0 0);
-    --accent: oklch(0.269 0 0);
-    --accent-foreground: oklch(0.985 0 0);
-    --destructive: oklch(0.704 0.191 22.216);
-    --border: oklch(1 0 0 / 10%);
-    --input: oklch(1 0 0 / 15%);
-    --ring: oklch(0.556 0 0);
-    --chart-1: oklch(0.87 0 0);
-    --chart-2: oklch(0.556 0 0);
-    --chart-3: oklch(0.439 0 0);
-    --chart-4: oklch(0.371 0 0);
-    --chart-5: oklch(0.269 0 0);
-    --sidebar: oklch(0.205 0 0);
-    --sidebar-foreground: oklch(0.985 0 0);
-    --sidebar-primary: oklch(0.488 0.243 264.376);
-    --sidebar-primary-foreground: oklch(0.985 0 0);
-    --sidebar-accent: oklch(0.269 0 0);
-    --sidebar-accent-foreground: oklch(0.985 0 0);
-    --sidebar-border: oklch(1 0 0 / 10%);
-    --sidebar-ring: oklch(0.556 0 0);
+/* Low-opacity film grain for decorative surfaces (cards, glows). */
+@utility bg-noise {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.55'/%3E%3C/svg%3E");
+}
+
+:root {
+    color-scheme: dark;
+
+    /* Surfaces */
+    --background: #0d1110;
+    --surface: #111614;
+    --card: #151918;
+    --elevated: #1c211f;
+    --popover: #1c211f;
+
+    /* Text */
+    --foreground: #f8f9fa;
+    --card-foreground: #f8f9fa;
+    --popover-foreground: #f8f9fa;
+    --subtle-foreground: #b5bcb9;
+    --muted-foreground: #929997;
+
+    /* Brand — text on orange fills uses the dark foreground for AA contrast */
+    --primary: #ff8050;
+    --primary-hover: #ff986f;
+    --primary-foreground: #0d1110;
+    --violet: #8064ff;
+    --violet-soft: #a796ff;
+
+    /* shadcn semantic roles */
+    --secondary: #1c211f;
+    --secondary-foreground: #f8f9fa;
+    --muted: #1c211f;
+    --accent: #232926;
+    --accent-foreground: #f8f9fa;
+    --border: #292f2c;
+    --input: #333a37;
+    --ring: #ff8050;
+
+    /* Status */
+    --success: #34d399;
+    --warning: #fbbf24;
+    --destructive: #ef4444;
+    --info: #60a5fa;
+
+    /* Charts (future dashboards) */
+    --chart-1: #ff8050;
+    --chart-2: #8064ff;
+    --chart-3: #34d399;
+    --chart-4: #60a5fa;
+    --chart-5: #fbbf24;
+
+    --radius: 0.375rem;
+
+    /* Sidebar (future dashboards) */
+    --sidebar: #111614;
+    --sidebar-foreground: #f8f9fa;
+    --sidebar-primary: #ff8050;
+    --sidebar-primary-foreground: #0d1110;
+    --sidebar-accent: #1c211f;
+    --sidebar-accent-foreground: #f8f9fa;
+    --sidebar-border: #292f2c;
+    --sidebar-ring: #ff8050;
+
+    /* Height of the sticky site header, used for anchor offsets */
+    --header-height: 4.5rem;
 }
 
 @layer base {
-  * {
-    @apply border-border outline-ring/50;
+    * {
+        @apply border-border outline-ring/50;
     }
-  body {
-    @apply bg-background text-foreground;
+    html {
+        @apply font-sans;
+        scroll-padding-top: calc(var(--header-height) + 1rem);
+        -webkit-text-size-adjust: 100%;
     }
-  html {
-    @apply font-sans;
+    @media (prefers-reduced-motion: no-preference) {
+        html {
+            scroll-behavior: smooth;
+        }
+    }
+    body {
+        @apply min-h-svh bg-background text-foreground antialiased;
+        overflow-x: clip;
+    }
+    h1,
+    h2,
+    h3,
+    h4 {
+        @apply font-heading text-balance;
+    }
+    h1,
+    h2 {
+        @apply tracking-tight;
+    }
+    ::selection {
+        @apply bg-primary text-primary-foreground;
     }
 }
