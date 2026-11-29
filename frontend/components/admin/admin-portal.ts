@@ -90,7 +90,7 @@ export const ADMIN_PORTAL: PortalConfig = {
     },
     { label: "Account", items: [{ title: "My Profile", to: "/admin/profile", icon: UserRound }] },
   ],
-  searchRoutes: {
+  recordRoutes: {
     customer: "/admin/customers",
     user: "/admin/users",
     collector: "/admin/collectors",
@@ -99,5 +99,10 @@ export const ADMIN_PORTAL: PortalConfig = {
     transaction: "/admin/transactions",
     loan: "/admin/loans",
     assignment: "/admin/assignments",
+    reconciliation: "/admin/reconciliation",
+    exception: "/admin/exceptions",
   },
+  searchPlaceholder: "Search customers, transactions, users…",
+  // Notification links are canonical administrator paths already.
+  resolveLink: (link) => link,
 }

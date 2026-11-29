@@ -233,6 +233,10 @@
     [data-slot="toast-viewport"] {
         display: none !important;
     }
+    /* A receipt being printed replaces the whole page. */
+    body:has([data-receipt-print]) > :not([data-receipt-print]) {
+        display: none !important;
+    }
     body {
         background: #ffffff;
     }

@@ -8,20 +8,43 @@
  * but browser storage can be edited by anyone and is never trusted.
  */
 import {
+  affectsBalance,
   canEditAssignment,
   canEditLoan,
   canReassignAssignment,
   canRequestReversal,
   canTransitionAssignment,
+  canTransitionBatch,
+  canTransitionLoan,
+  computeLoanPosition,
   DAY_MS,
   effectiveAssignmentStatus,
+  isLoanSettlement,
+  isReceiptEligible,
+  loanStatusAfterSettlement,
   nextId,
+  signedAmount,
   startOfDay,
 } from "@/lib/banking-rules"
+import { batchTotals, isNotificationFor } from "@/lib/banking-selectors"
+import {
+  batchActionState,
+  disbursementRequestChecks,
+  exceptionResolutionBlocker,
+  exceptionStanding,
+  firstFailure,
+  loanApprovalChecks,
+  loanDecisionChecks,
+  reviewStanding,
+  transactionApprovalChecks,
+  transactionDecisionChecks,
+  type WorkflowCheck,
+} from "@/lib/banking-workflow"
+import { formatGhs } from "@/lib/format"
 import { can, type Permission, type PermissionLevel } from "@/lib/permissions"
 import { isUserRole } from "@/lib/roles"
 import { isValidEmail, isValidPhone, isValidUsername, normalizeIdentifier } from "@/lib/validation"
-import { SERVICE_AREAS } from "@/lib/banking-labels"
+import { ESCALATION_CATEGORY, SERVICE_AREAS } from "@/lib/banking-labels"
 import { DATASET_SCHEMA_VERSION, DEMO_DATA_SEED, generateDemoDataset } from "@/src/services/demo-banking.seed"
 import { useAuthStore } from "@/src/stores/authStore"
 import type { UserRole } from "@/src/types/auth.types"
@@ -35,18 +58,27 @@ import type {
   BankingDataset,
   BankingError,
   BankingErrorCode,
+  BankingResult,
   BankingService,
   CustomerInput,
+  DatasetMeta,
   EntityType,
   ExceptionCase,
   ExceptionSeverity,
+  ExceptionType,
+  FieldAssignment,
+  Loan,
   LoanInput,
+  ReconciliationBatch,
   StaffUser,
   SystemSettings,
+  Transaction,
   UpdateUserInput,
 } from "@/src/types/banking.types"
 
 const STORAGE_KEY = "nkrankwanta-demo-banking"
+/** Where unreadable stored records are kept, instead of being silently discarded. */
+const BACKUP_KEY = "nkrankwanta-demo-banking-unreadable"
 const SIMULATED_LATENCY_MS = 280
 
 let dataset: BankingDataset | null = null
@@ -62,25 +94,96 @@ const ARRAY_KEYS = [
   "approvals", "receipts", "reconciliations", "exceptions", "auditEvents", "notifications",
 ] as const
 
-/** Structural check of stored data. Anything unexpected is discarded and re-seeded. */
-function isValidDataset(value: unknown): value is BankingDataset {
+/** Structural check of stored data for a given schema version. */
+function hasDatasetShape(value: unknown, version: number): boolean {
   if (!value || typeof value !== "object") return false
   const candidate = value as Partial<BankingDataset>
-  if (candidate.meta?.schemaVersion !== DATASET_SCHEMA_VERSION || typeof candidate.meta.generatedAt !== "number") return false
+  if (candidate.meta?.schemaVersion !== version || typeof candidate.meta.generatedAt !== "number") return false
   if (!candidate.settings || typeof candidate.settings !== "object") return false
   if (!ARRAY_KEYS.every((key) => Array.isArray(candidate[key]))) return false
   return candidate.users!.every((u) => typeof u?.id === "string" && isUserRole(u.role))
 }
 
+function isValidDataset(value: unknown): value is BankingDataset {
+  return hasDatasetShape(value, DATASET_SCHEMA_VERSION)
+}
+
+/** Phase 3 records (schema 1): no loan or assignment notes, no notification recipients. */
+type DatasetV1 = Omit<BankingDataset, "meta" | "loans" | "assignments" | "notifications"> & {
+  meta: Omit<DatasetMeta, "schemaVersion"> & { schemaVersion: 1 }
+  loans: Omit<Loan, "reviewNotes">[]
+  assignments: Omit<FieldAssignment, "notes">[]
+  notifications: Omit<AppNotification, "recipientId">[]
+}
+
+function systemAudit(data: BankingDataset, action: string, description: string): AuditEvent {
+  return {
+    id: nextId("DEMO-AUD-", data.auditEvents, 6),
+    at: Date.now(),
+    actorId: "system",
+    actorName: "System",
+    actorRole: "system",
+    action,
+    entityType: "system",
+    entityId: "demo-dataset",
+    description,
+    before: null,
+    after: null,
+    result: "success",
+    correlationId: correlationId(),
+  }
+}
+
+/**
+ * Upgrades schema-1 records in place so demo changes made in Phase 3 survive.
+ * Only new, empty fields are added; no existing record or amount is altered.
+ */
+function migrateV1(v1: DatasetV1): BankingDataset {
+  const migrated: BankingDataset = {
+    ...v1,
+    meta: { ...v1.meta, schemaVersion: DATASET_SCHEMA_VERSION },
+    loans: v1.loans.map((loan) => ({ ...loan, reviewNotes: [] })),
+    assignments: v1.assignments.map((assignment) => ({ ...assignment, notes: [] })),
+    notifications: v1.notifications.map((n) => ({ ...n, recipientId: null })),
+  }
+  migrated.auditEvents = [
+    ...migrated.auditEvents,
+    systemAudit(migrated, "demo.migrated", "Upgraded stored demo records from schema version 1 to 2 (added loan review notes, assignment notes and notification recipients). No existing record was changed."),
+  ]
+  return migrated
+}
+
+/**
+ * Reads stored records, upgrading older versions. Data that cannot be read or
+ * upgraded is copied to a backup key before a fresh dataset is generated, and
+ * the recovery is recorded in the audit trail.
+ */
 function readStorage(): BankingDataset | null {
+  let raw: string | null
   try {
-    const raw = localStorage.getItem(STORAGE_KEY)
-    if (!raw) return null
-    const parsed: unknown = JSON.parse(raw)
-    return isValidDataset(parsed) ? parsed : null
+    raw = localStorage.getItem(STORAGE_KEY)
   } catch {
     return null
   }
+  if (!raw) return null
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    if (isValidDataset(parsed)) return parsed
+    if (hasDatasetShape(parsed, 1)) return migrateV1(parsed as DatasetV1)
+  } catch {
+    // Not valid JSON: handled as unreadable below.
+  }
+  try {
+    localStorage.setItem(BACKUP_KEY, raw)
+  } catch {
+    // Storage full or blocked: the copy cannot be kept, but recovery continues.
+  }
+  const fresh = generateDemoDataset(Date.now(), DEMO_DATA_SEED)
+  fresh.auditEvents = [
+    ...fresh.auditEvents,
+    systemAudit(fresh, "demo.recovered", `Stored demo records could not be read or upgraded. A copy was kept in this browser under "${BACKUP_KEY}" and a fresh fictional dataset was generated.`),
+  ]
+  return fresh
 }
 
 function writeStorage(data: BankingDataset) {
@@ -147,7 +250,7 @@ function makeAudit(
 
 function makeNotification(
   data: BankingDataset,
-  input: Pick<AppNotification, "category" | "title" | "message" | "link"> & { audience?: UserRole[] }
+  input: Pick<AppNotification, "category" | "title" | "message" | "link"> & { audience?: UserRole[]; recipientId?: string | null }
 ): AppNotification {
   return {
     id: nextId("DEMO-NTF-", data.notifications, 4),
@@ -156,6 +259,7 @@ function makeNotification(
     message: input.message,
     link: input.link,
     audience: input.audience ?? ["administrator"],
+    recipientId: input.recipientId ?? null,
     createdAt: Date.now(),
     readBy: [],
   }
@@ -169,8 +273,105 @@ const replace = <T extends { id: string }>(list: readonly T[], item: T): T[] => 
 
 /** Records a refused action in the audit trail and returns the error. */
 function deny(data: BankingDataset, actor: StaffUser, action: string, entityType: EntityType, entityId: string, message: string) {
-  commit({ ...data, auditEvents: [...data.auditEvents, makeAudit(data, actor, action, entityType, entityId, message, { result: "denied" })] })
-  return fail("forbidden", message)
+  return refuse(data, actor, action, entityType, entityId, "forbidden", message)
+}
+
+/**
+ * Records a refused business-rule action (permission, maker-checker, invalid
+ * state or duplicate) in the audit trail and returns the error. Plain input
+ * validation, such as a short reason, is returned without an audit entry.
+ */
+function refuse(data: BankingDataset, actor: StaffUser, action: string, entityType: EntityType, entityId: string, code: BankingErrorCode, message: string) {
+  const result: AuditResult = code === "forbidden" ? "denied" : "failed"
+  commit({ ...data, auditEvents: [...data.auditEvents, makeAudit(data, actor, action, entityType, entityId, message, { result })] })
+  return fail(code, message)
+}
+
+/** Error code for a failed workflow check: who may act is a permission matter; state and duplicates are conflicts. */
+function codeForCheck(check: WorkflowCheck): BankingErrorCode {
+  if (check.id === "independence" || check.id === "assignment") return "forbidden"
+  if (check.id === "status") return "invalid_transition"
+  if (check.id === "duplicate") return "conflict"
+  return "validation_error"
+}
+
+function refuseCheck(data: BankingDataset, actor: StaffUser, action: string, entityType: EntityType, entityId: string, check: WorkflowCheck) {
+  return refuse(data, actor, action, entityType, entityId, codeForCheck(check), `${check.label}: ${check.detail}`)
+}
+
+/**
+ * Applies one coordinated change. Every record touched by the operation —
+ * postings, approvals, receipts, loans, audit and notifications — is built on
+ * a copy and committed together. If anything fails, nothing is saved.
+ */
+function atomically<T>(data: BankingDataset, actor: StaffUser, action: string, entityType: EntityType, entityId: string, build: (next: BankingDataset, corr: string) => T): BankingResult<T> {
+  const next: BankingDataset = { ...data }
+  try {
+    const value = build(next, correlationId())
+    commit(next)
+    return ok(value)
+  } catch {
+    return refuse(data, actor, action, entityType, entityId, "conflict", "The change could not be applied as a single unit, so nothing was saved.")
+  }
+}
+
+/** Appends to the dataset being assembled; ids stay unique within one operation. */
+function addAudit(
+  next: BankingDataset,
+  actor: StaffUser,
+  corr: string,
+  action: string,
+  entityType: EntityType,
+  entityId: string,
+  description: string,
+  options: { before?: Record<string, string> | null; after?: Record<string, string> | null } = {}
+) {
+  next.auditEvents = [...next.auditEvents, { ...makeAudit(next, actor, action, entityType, entityId, description, options), correlationId: corr }]
+}
+
+function addNotification(next: BankingDataset, input: Parameters<typeof makeNotification>[1]) {
+  next.notifications = [...next.notifications, makeNotification(next, input)]
+}
+
+function addApproval(next: BankingDataset, record: Omit<ApprovalRecord, "id" | "at">) {
+  next.approvals = [...next.approvals, makeApproval(next, record)]
+}
+
+/** Tells the maker of an item about the decision, in their own portal only. */
+function notifyMaker(next: BankingDataset, makerId: string, input: Pick<AppNotification, "category" | "title" | "message" | "link">) {
+  const maker = next.users.find((u) => u.id === makerId)
+  if (maker) addNotification(next, { ...input, audience: [maker.role], recipientId: maker.id })
+}
+
+/** Approved amount that has settled a loan: repayments minus reversed repayments. */
+function settledAmount(transactions: readonly Transaction[], loanId: string) {
+  return transactions.filter((t) => t.loanId === loanId && isLoanSettlement(t) && affectsBalance(t.status)).reduce((n, t) => n + signedAmount(t), 0)
+}
+
+/** Overdue-review exceptions exist only because an item waited; a decision closes them. */
+function closeOverdueReviewExceptions(next: BankingDataset, actor: StaffUser, corr: string, itemId: string, outcome: string) {
+  const now = Date.now()
+  for (const e of next.exceptions) {
+    if (e.entityId !== itemId || e.type !== "overdue_approval" || e.status === "resolved") continue
+    next.exceptions = replace(next.exceptions, {
+      ...e,
+      status: "resolved",
+      resolution: `Review completed: item ${outcome}.`,
+      history: [...e.history, { at: now, actorId: actor.id, action: "Resolved", detail: `Closed when the item was ${outcome}.` }],
+    })
+    addAudit(next, actor, corr, "exception.resolved", "exception", e.id, `Closed ${e.id} because ${itemId} was ${outcome}.`, { before: { status: e.status }, after: { status: "resolved" } })
+  }
+}
+
+const isOfficer = (actor: StaffUser) => can(actor.role, "verification", "review")
+
+/** Officers act on exceptions only once they hold them; this explains why not. */
+function officerExceptionBlock(data: BankingDataset, actor: StaffUser, e: ExceptionCase): string | null {
+  if (!isOfficer(actor)) return null
+  const standing = exceptionStanding(e, actor.id)
+  if (standing === "unassigned") return "Start the investigation first so the exception is assigned to you."
+  if (standing === "other") return `This exception is assigned to ${data.users.find((u) => u.id === e.assignedTo)?.displayName ?? "another reviewer"}.`
+  return null
 }
 
 type ActorCheck = { ok: true; actor: StaffUser; data: BankingDataset } | { ok: false; error: BankingError }
@@ -184,7 +385,10 @@ function authorize(permission: Permission, ...levels: PermissionLevel[]): ActorC
   if (!sessionUser) return fail("unauthenticated", "Your session has ended. Sign in again.")
   const data = current()
   const actor = data.users.find((u) => u.id === sessionUser.id)
-  if (!actor || actor.status !== "active") return fail("forbidden", "Your account is not active.")
+  if (!actor) return fail("forbidden", "Your account is not active.")
+  if (actor.status !== "active") {
+    return deny(data, actor, `${permission}.inactive_account`, "user", actor.id, `Your staff record is ${actor.status}, so no changes can be made.`)
+  }
   if (!can(actor.role, permission, ...levels)) {
     return deny(data, actor, `${permission}.access_denied`, "system", permission, "You do not have permission for this action.")
   }
@@ -255,6 +459,90 @@ function findPendingItem(data: BankingDataset, itemType: ApprovalItemType, itemI
 }
 
 const SEVERITY_ORDER: ExceptionSeverity[] = ["low", "medium", "high", "critical"]
+
+/* ------------------------------------------- reconciliation helper --- */
+
+type BatchAction = "begin" | "match" | "flag" | "resolve"
+
+const BATCH_ACTIONS: Record<BatchAction, { audit: string; verb: string; minText: number; textLabel: string }> = {
+  begin: { audit: "reconciliation.review_started", verb: "Started review of", minText: 0, textLabel: "" },
+  match: { audit: "reconciliation.matched", verb: "Marked as matched", minText: 0, textLabel: "Match note: " },
+  flag: { audit: "reconciliation.discrepancy_flagged", verb: "Flagged a discrepancy in", minText: 10, textLabel: "Discrepancy: " },
+  resolve: { audit: "reconciliation.resolved", verb: "Resolved", minText: 20, textLabel: "Findings: " },
+}
+
+/**
+ * One reconciliation decision. The allowed actions come from the shared
+ * workflow rules; amounts are only ever compared, never changed.
+ */
+async function reconcile(batchId: string, action: BatchAction, note: string, apply: (batch: ReconciliationBatch) => ReconciliationBatch): Promise<BankingResult<ReconciliationBatch>> {
+  await delay()
+  const check = authorize("reconciliation", "review")
+  if (!check.ok) return check
+  const { actor, data } = check
+  const batch = data.reconciliations.find((b) => b.id === batchId)
+  if (!batch) return fail("not_found", "Batch not found.")
+  const spec = BATCH_ACTIONS[action]
+  if (text(note).length > 500 || (spec.minText > 0 && !required(note, spec.minText))) {
+    const message = spec.minText > 0 ? `Enter at least ${spec.minText} characters (up to 500).` : "Keep the note under 500 characters."
+    return fail("validation_error", message, { note: message })
+  }
+  const blocked = batchActionState(data, batch, actor.id)[action]
+  if (blocked) {
+    const collectorUser = data.collectors.find((c) => c.id === batch.collectorId)?.userId
+    const forbidden = collectorUser === actor.id || (batch.reviewerId !== null && batch.reviewerId !== actor.id)
+    return refuse(data, actor, spec.audit, "reconciliation", batchId, forbidden ? "forbidden" : "invalid_transition", blocked)
+  }
+  const target = apply(batch)
+  if (!canTransitionBatch(batch.status, target.status)) return refuse(data, actor, spec.audit, "reconciliation", batchId, "invalid_transition", `A ${batch.status.replace("_", " ")} batch cannot become ${target.status.replace("_", " ")}.`)
+  const totals = batchTotals(data, batch)
+
+  return atomically(data, actor, spec.audit, "reconciliation", batchId, (next, corr) => {
+    const now = Date.now()
+    const notes = text(note) ? [...batch.notes, { id: `${batchId}-N${batch.notes.length + 1}`, authorId: actor.id, at: now, text: `${spec.textLabel}${text(note)}` }] : batch.notes
+    const updated: ReconciliationBatch = { ...target, reviewerId: actor.id, notes }
+    next.reconciliations = replace(next.reconciliations, updated)
+
+    if (action === "begin") {
+      addApproval(next, { itemType: "reconciliation", itemId: batchId, action: "reviewer_assigned", actorId: actor.id, reason: `Review started by ${actor.displayName}` })
+      // The officer reviewing the batch also takes its unassigned discrepancy cases.
+      for (const e of next.exceptions) {
+        if (e.entityId !== batchId || e.status === "resolved" || e.assignedTo) continue
+        next.exceptions = replace(next.exceptions, { ...e, assignedTo: actor.id, status: e.status === "open" ? "investigating" : e.status, history: [...e.history, { at: now, actorId: actor.id, action: "Investigation started", detail: `Taken with the review of ${batchId}` }] })
+      }
+    } else if (action === "match" || action === "resolve") {
+      addApproval(next, { itemType: "reconciliation", itemId: batchId, action: "approved", actorId: actor.id, reason: action === "match" ? "Declared cash equals approved postings." : text(note) })
+    } else if (!next.exceptions.some((e) => e.entityId === batchId && e.status !== "resolved")) {
+      next.exceptions = [
+        ...next.exceptions,
+        {
+          id: nextId("DEMO-EXC-", next.exceptions, 4),
+          type: "reconciliation_discrepancy",
+          severity: Math.abs(totals.unexplained) > 0 ? "high" : "medium",
+          status: "investigating",
+          title: `Reconciliation difference in ${batchId}`,
+          description: `Declared ${formatGhs(totals.declared)} against ${formatGhs(totals.approved)} approved (${formatGhs(totals.difference)} difference). ${text(note)}`,
+          entityType: "reconciliation",
+          entityId: batchId,
+          financial: true,
+          assignedTo: actor.id,
+          createdAt: now,
+          notes: [],
+          history: [{ at: now, actorId: actor.id, action: "Opened", detail: `Flagged by ${actor.displayName}` }],
+          resolution: null,
+        },
+      ]
+    }
+    if (action === "flag") {
+      addNotification(next, { category: "reconciliation", title: "Collection discrepancy flagged", message: `${batchId}: declared cash differs from approved postings by ${formatGhs(totals.difference)}.`, link: `/admin/reconciliation?view=${batchId}`, audience: ["administrator", "bank_officer"] })
+    }
+    addAudit(next, actor, corr, spec.audit, "reconciliation", batchId, `${spec.verb} ${batchId}: declared ${formatGhs(totals.declared)}, approved ${formatGhs(totals.approved)}, difference ${formatGhs(totals.difference)}.${text(note) ? ` ${spec.textLabel}${text(note)}` : ""}`, {
+      before: { status: batch.status },
+      after: { status: updated.status, reviewer: actor.id },
+    })
+    return updated
+  })
+}
 
 /* ------------------------------------------------------------- service -- */
 
@@ -676,6 +964,7 @@ export const demoBankingService: BankingService = {
       decidedBy: null,
       disbursedAt: null,
       decisionReason: null,
+      reviewNotes: [],
     }
     const next: BankingDataset = {
       ...data,
@@ -763,6 +1052,7 @@ export const demoBankingService: BankingService = {
       updatedAt: now,
       cancellationReason: null,
       transactionIds: [],
+      notes: [],
     }
     commit({
       ...data,
@@ -950,19 +1240,34 @@ export const demoBankingService: BankingService = {
         after: { reviewer: reviewer.id },
       }),
     ]
+    const page = itemType === "transaction" ? "transactions" : itemType === "loan" ? "loans" : "reconciliation"
+    addNotification(next, {
+      category: itemType === "reconciliation" ? "reconciliation" : itemType,
+      title: `${itemType === "transaction" ? "Transaction" : itemType === "loan" ? "Loan" : "Reconciliation"} review assigned to you`,
+      message: `${itemId} was assigned to you by ${actor.displayName} for independent review.`,
+      link: `/admin/${page}?view=${itemId}`,
+      audience: ["bank_officer"],
+      recipientId: reviewer.id,
+    })
     commit(next)
     return ok(undefined)
   },
 
-  async escalateApproval(itemType, itemId, reason) {
+  async escalateApproval(itemType, itemId, reason, exceptionType) {
     await delay()
-    const check = authorize("verification", "oversee")
+    const check = authorize("verification", "oversee", "review")
     if (!check.ok) return check
     const { actor, data } = check
+    const officer = isOfficer(actor)
     const item = findPendingItem(data, itemType, itemId)
-    if (!item) return fail("invalid_transition", "This item is no longer awaiting review.")
-    if (Date.now() - item.submittedAt < DAY_MS) return fail("invalid_transition", "Only items waiting more than 24 hours can be escalated.")
-    if (!required(reason, 5)) return fail("validation_error", "Give a reason of at least 5 characters.", { reason: "Give a reason of at least 5 characters." })
+    if (!item) return refuse(data, actor, "approval.escalate", itemType === "reconciliation" ? "reconciliation" : itemType, itemId, "invalid_transition", "This item is no longer awaiting review.")
+    if (!officer && Date.now() - item.submittedAt < DAY_MS) return fail("invalid_transition", "Only items waiting more than 24 hours can be escalated.")
+    if (officer && exceptionType && !(exceptionType in ESCALATION_CATEGORY)) return fail("validation_error", "Select an exception category.", { exceptionType: "Select an exception category." })
+    if (!required(reason, officer ? 10 : 5)) {
+      const message = `Give a reason of at least ${officer ? 10 : 5} characters.`
+      return fail("validation_error", message, { reason: message })
+    }
+    const category: ExceptionType = officer ? (exceptionType ?? "validation_failure") : "overdue_approval"
     const next: BankingDataset = { ...data }
     if (itemType === "transaction") {
       const tx = data.transactions.find((t) => t.id === itemId)!
@@ -978,15 +1283,22 @@ export const demoBankingService: BankingService = {
       next.reconciliations = replace(data.reconciliations, { ...batch, escalated: true })
     }
     const entityType: EntityType = itemType === "reconciliation" ? "reconciliation" : itemType
-    const hasOpen = data.exceptions.some((e) => e.entityId === itemId && e.status !== "resolved")
-    if (!hasOpen) {
-      const now = Date.now()
+    const open = data.exceptions.find((e) => e.entityId === itemId && e.status !== "resolved")
+    const now = Date.now()
+    if (open) {
+      // Escalate the existing case rather than opening a duplicate.
+      next.exceptions = replace(data.exceptions, {
+        ...open,
+        status: "escalated",
+        history: [...open.history, { at: now, actorId: actor.id, action: "Escalated", detail: text(reason) }],
+      })
+    } else {
       const exception: ExceptionCase = {
         id: nextId("DEMO-EXC-", data.exceptions, 4),
-        type: "overdue_approval",
+        type: category,
         severity: "high",
         status: "escalated",
-        title: `${itemId} escalated for overdue review`,
+        title: officer ? `${itemId} escalated during review: ${ESCALATION_CATEGORY[category as keyof typeof ESCALATION_CATEGORY].toLowerCase()}` : `${itemId} escalated for overdue review`,
         description: `Escalated by ${actor.displayName}: ${text(reason)}`,
         entityType,
         entityId: itemId,
@@ -1000,10 +1312,19 @@ export const demoBankingService: BankingService = {
       next.exceptions = [...data.exceptions, exception]
     }
     next.approvals = [...data.approvals, makeApproval(data, { itemType, itemId, action: "escalated", actorId: actor.id, reason: text(reason) })]
-    next.auditEvents = [...data.auditEvents, makeAudit(data, actor, "approval.escalated", entityType, itemId, `Escalated overdue review of ${itemId}. Reason: ${text(reason)}`, { after: { escalated: "true" } })]
+    next.auditEvents = [
+      ...data.auditEvents,
+      makeAudit(data, actor, "approval.escalated", entityType, itemId, `Escalated ${officer ? "" : "overdue "}review of ${itemId}. Reason: ${text(reason)}`, { after: { escalated: "true", category } }),
+    ]
     next.notifications = [
       ...data.notifications,
-      makeNotification(data, { category: "exception", title: "Approval escalated", message: `${itemId} has waited over 24 hours and was escalated.`, link: `/admin/approvals`, audience: ["administrator", "bank_officer"] }),
+      makeNotification(data, {
+        category: "exception",
+        title: "Approval escalated",
+        message: officer ? `${actor.displayName} escalated ${itemId} during review.` : `${itemId} has waited over 24 hours and was escalated.`,
+        link: `/admin/approvals`,
+        audience: ["administrator", "bank_officer"],
+      }),
     ]
     commit(next)
     return ok(undefined)
@@ -1013,7 +1334,7 @@ export const demoBankingService: BankingService = {
 
   async addReconciliationNote(batchId, noteText) {
     await delay()
-    const check = authorize("reconciliation", "oversee")
+    const check = authorize("reconciliation", "oversee", "review")
     if (!check.ok) return check
     const { actor, data } = check
     const batch = data.reconciliations.find((b) => b.id === batchId)
@@ -1023,7 +1344,7 @@ export const demoBankingService: BankingService = {
     commit({
       ...data,
       reconciliations: replace(data.reconciliations, updated),
-      auditEvents: [...data.auditEvents, makeAudit(data, actor, "reconciliation.note_added", "reconciliation", batchId, `Added an administrative note to ${batchId}. Amounts were not changed.`)],
+      auditEvents: [...data.auditEvents, makeAudit(data, actor, "reconciliation.note_added", "reconciliation", batchId, `Added a note to ${batchId}. Amounts were not changed.`)],
     })
     return ok(updated)
   },
@@ -1048,21 +1369,27 @@ export const demoBankingService: BankingService = {
       status: existing.status === "open" ? "investigating" : existing.status,
       history: [...existing.history, { at: Date.now(), actorId: actor.id, action: "Assigned", detail: `Assigned to ${assignee.displayName}` }],
     }
-    commit({
+    const next: BankingDataset = {
       ...data,
       exceptions: replace(data.exceptions, updated),
       auditEvents: [...data.auditEvents, makeAudit(data, actor, "exception.assigned", "exception", id, `Assigned ${id} to ${assignee.displayName}.`, { before: { assignedTo: existing.assignedTo ?? "Unassigned", status: existing.status }, after: { assignedTo: userId, status: updated.status } })],
-    })
+    }
+    if (assignee.id !== actor.id) {
+      addNotification(next, { category: "exception", title: "Exception assigned to you", message: `${id}: ${existing.title}`, link: `/admin/exceptions?view=${id}`, audience: [assignee.role], recipientId: assignee.id })
+    }
+    commit(next)
     return ok(updated)
   },
 
   async addExceptionNote(id, noteText) {
     await delay()
-    const check = authorize("verification", "oversee")
+    const check = authorize("verification", "oversee", "review")
     if (!check.ok) return check
     const { actor, data } = check
     const existing = data.exceptions.find((e) => e.id === id)
     if (!existing) return fail("not_found", "Exception not found.")
+    const block = officerExceptionBlock(data, actor, existing)
+    if (block) return deny(data, actor, "exception.note", "exception", id, block)
     if (!required(noteText, 3) || text(noteText).length > 500) return fail("validation_error", "Notes must be 3–500 characters.", { note: "Notes must be 3–500 characters." })
     const now = Date.now()
     const updated: ExceptionCase = {
@@ -1080,11 +1407,13 @@ export const demoBankingService: BankingService = {
 
   async escalateException(id, reason) {
     await delay()
-    const check = authorize("verification", "oversee")
+    const check = authorize("verification", "oversee", "review")
     if (!check.ok) return check
     const { actor, data } = check
     const existing = data.exceptions.find((e) => e.id === id)
     if (!existing) return fail("not_found", "Exception not found.")
+    const block = officerExceptionBlock(data, actor, existing)
+    if (block) return deny(data, actor, "exception.escalate", "exception", id, block)
     if (existing.status === "resolved" || existing.status === "escalated") return fail("invalid_transition", `This exception is already ${existing.status}.`)
     if (!required(reason, 5)) return fail("validation_error", "Give a reason of at least 5 characters.", { reason: "Give a reason of at least 5 characters." })
     const severity = SEVERITY_ORDER[Math.min(SEVERITY_ORDER.indexOf(existing.severity) + 1, SEVERITY_ORDER.length - 1)]
@@ -1108,15 +1437,19 @@ export const demoBankingService: BankingService = {
 
   async resolveException(id, reason) {
     await delay()
-    const check = authorize("verification", "oversee")
+    const check = authorize("verification", "oversee", "review")
     if (!check.ok) return check
     const { actor, data } = check
     const existing = data.exceptions.find((e) => e.id === id)
     if (!existing) return fail("not_found", "Exception not found.")
     if (existing.status === "resolved") return fail("invalid_transition", "This exception is already resolved.")
-    if (existing.financial) {
+    const block = officerExceptionBlock(data, actor, existing)
+    if (block) return deny(data, actor, "exception.resolve", "exception", id, block)
+    if (existing.financial && !isOfficer(actor)) {
       return deny(data, actor, "exception.resolve", "exception", id, "Financial exceptions must be resolved through independent officer review.")
     }
+    const blocker = exceptionResolutionBlocker(data, existing)
+    if (blocker) return refuse(data, actor, "exception.resolve", "exception", id, "invalid_transition", blocker)
     if (!required(reason, 10)) return fail("validation_error", "Give a resolution reason of at least 10 characters.", { reason: "Give a resolution reason of at least 10 characters." })
     const updated: ExceptionCase = {
       ...existing,
@@ -1132,6 +1465,364 @@ export const demoBankingService: BankingService = {
     return ok(updated)
   },
 
+  /* ------------------------------------------- independent review ---- */
+
+  async claimReview(itemType, itemId) {
+    await delay()
+    const check = authorize("verification", "review")
+    if (!check.ok) return check
+    const { actor, data } = check
+    const tx = itemType === "transaction" ? data.transactions.find((t) => t.id === itemId) : undefined
+    const loan = itemType === "loan" ? data.loans.find((l) => l.id === itemId) : undefined
+    if (!tx && !loan) return fail("not_found", "Item not found.")
+    const pending = tx ? tx.status === "pending_verification" : loan!.status === "pending_review"
+    if (!pending) return refuse(data, actor, "approval.review_claimed", itemType, itemId, "invalid_transition", "This item is no longer awaiting review.")
+    const maker = tx ? tx.initiatedBy : loan!.recordedBy
+    const reviewerId = tx ? tx.assignedReviewerId : loan!.assignedReviewerId
+    const standing = reviewStanding(maker, reviewerId, actor.id)
+    if (standing === "own_submission") return deny(data, actor, "approval.review_claimed", itemType, itemId, "You submitted this item, so you cannot review it (maker-checker).")
+    if (standing === "assigned_to_other") return deny(data, actor, "approval.review_claimed", itemType, itemId, `This review is assigned to ${data.users.find((u) => u.id === reviewerId)?.displayName ?? "another officer"} and cannot be taken over.`)
+    if (standing === "assigned_to_me") return fail("conflict", "This review is already assigned to you.")
+    return atomically(data, actor, "approval.review_claimed", itemType, itemId, (next, corr) => {
+      if (tx) next.transactions = replace(next.transactions, { ...tx, assignedReviewerId: actor.id })
+      else next.loans = replace(next.loans, { ...loan!, assignedReviewerId: actor.id })
+      addApproval(next, { itemType, itemId, action: "reviewer_assigned", actorId: actor.id, reason: `Claimed by ${actor.displayName}` })
+      addAudit(next, actor, corr, "approval.review_claimed", itemType, itemId, `${actor.displayName} took the unassigned review of ${itemId}.`, { before: { reviewer: "Unassigned" }, after: { reviewer: actor.id } })
+    })
+  },
+
+  async approveTransaction(id, note) {
+    await delay()
+    const check = authorize("verification", "review")
+    if (!check.ok) return check
+    const { actor, data } = check
+    const tx = data.transactions.find((t) => t.id === id)
+    if (!tx) return fail("not_found", "Transaction not found.")
+    if (text(note).length > 500) return fail("validation_error", "Keep the reviewer note under 500 characters.", { note: "Keep the reviewer note under 500 characters." })
+    const now = Date.now()
+    const blocker = firstFailure(transactionApprovalChecks(data, tx, actor.id, now))
+    if (blocker) return refuseCheck(data, actor, "transaction.approve", "transaction", id, blocker)
+
+    return atomically(data, actor, "transaction.approve", "transaction", id, (next, corr) => {
+      const approved: Transaction = { ...tx, status: "approved", reviewedBy: actor.id, reviewedAt: now, reviewReason: text(note) || null, assignedReviewerId: actor.id }
+      next.transactions = replace(next.transactions, approved)
+      const effects: string[] = []
+
+      if (tx.type === "reversal" && tx.reversalOf) {
+        const original = next.transactions.find((t) => t.id === tx.reversalOf)!
+        next.transactions = replace(next.transactions, { ...original, status: "reversed", reversedBy: tx.id })
+        effects.push(`original ${original.id} preserved and marked reversed`)
+      }
+
+      if (tx.loanId) {
+        const loan = next.loans.find((l) => l.id === tx.loanId)!
+        const disbursing = tx.type === "loan_disbursement"
+        const status = disbursing ? "disbursed" : loanStatusAfterSettlement(loan, computeLoanPosition(loan, settledAmount(next.transactions, loan.id), now))
+        const disbursedAt = disbursing ? now : loan.disbursedAt
+        if (status !== loan.status || disbursedAt !== loan.disbursedAt) {
+          if (!canTransitionLoan(loan.status, status)) throw new Error("invalid loan transition")
+          next.loans = replace(next.loans, { ...loan, status, disbursedAt })
+          effects.push(`loan ${loan.id} ${loan.status.replace("_", " ")} → ${status.replace("_", " ")}`)
+        }
+      }
+
+      if (tx.assignmentId) {
+        const assignment = next.assignments.find((a) => a.id === tx.assignmentId)
+        if (assignment?.status === "submitted") {
+          const linked = next.transactions.filter((t) => assignment.transactionIds.includes(t.id))
+          if (linked.every((t) => t.status !== "pending_verification") && linked.some((t) => affectsBalance(t.status))) {
+            next.assignments = replace(next.assignments, { ...assignment, status: "completed", updatedAt: now })
+            effects.push(`visit ${assignment.id} completed`)
+          }
+        }
+      }
+
+      if (isReceiptEligible(approved) && !next.receipts.some((r) => r.transactionId === tx.id)) {
+        const receipt = { id: nextId("DEMO-RCT-", next.receipts, 6), transactionId: tx.id, issuedAt: now }
+        next.receipts = [...next.receipts, receipt]
+        effects.push(`receipt ${receipt.id} issued`)
+      }
+
+      addApproval(next, { itemType: "transaction", itemId: id, action: "approved", actorId: actor.id, reason: text(note) || null })
+      addAudit(next, actor, corr, "transaction.approved", "transaction", id, `Approved ${tx.type.replace("_", " ")} ${id} for ${formatGhs(tx.amount)}${effects.length ? `; ${effects.join("; ")}` : ""}.`, {
+        before: { status: "pending_verification" },
+        after: { status: "approved", reviewer: actor.id },
+      })
+      closeOverdueReviewExceptions(next, actor, corr, id, "approved")
+      notifyMaker(next, tx.initiatedBy, {
+        category: "transaction",
+        title: tx.type === "reversal" ? "Reversal approved" : "Submission approved",
+        message: `${id} (${formatGhs(tx.amount)}) was approved by ${actor.displayName}.`,
+        link: `/admin/transactions?view=${id}`,
+      })
+      return approved
+    })
+  },
+
+  async rejectTransaction(id, reason, { requestCorrection }) {
+    await delay()
+    const check = authorize("verification", "review")
+    if (!check.ok) return check
+    const { actor, data } = check
+    const tx = data.transactions.find((t) => t.id === id)
+    if (!tx) return fail("not_found", "Transaction not found.")
+    if (!required(reason, 10) || text(reason).length > 500) return fail("validation_error", "Give a rejection reason of 10–500 characters.", { reason: "Give a rejection reason of 10–500 characters." })
+    const blocker = firstFailure(transactionDecisionChecks(data, tx, actor.id))
+    if (blocker) return refuseCheck(data, actor, "transaction.reject", "transaction", id, blocker)
+
+    return atomically(data, actor, "transaction.reject", "transaction", id, (next, corr) => {
+      const now = Date.now()
+      const rejected: Transaction = { ...tx, status: "rejected", reviewedBy: actor.id, reviewedAt: now, reviewReason: text(reason), assignedReviewerId: actor.id }
+      next.transactions = replace(next.transactions, rejected)
+      addApproval(next, { itemType: "transaction", itemId: id, action: "rejected", actorId: actor.id, reason: text(reason) })
+      if (requestCorrection) addApproval(next, { itemType: "transaction", itemId: id, action: "correction_requested", actorId: actor.id, reason: "A corrected, linked resubmission is requested from the maker." })
+      const consequence =
+        tx.type === "reversal" ? `The original ${tx.reversalOf} stays approved.` : tx.type === "loan_disbursement" ? `Loan ${tx.loanId} stays approved and undisbursed.` : "No balance was affected."
+      addAudit(next, actor, corr, "transaction.rejected", "transaction", id, `Rejected ${id}. Reason: ${text(reason)}. ${consequence}${requestCorrection ? " Correction requested." : ""}`, {
+        before: { status: "pending_verification" },
+        after: { status: "rejected", reviewer: actor.id },
+      })
+      closeOverdueReviewExceptions(next, actor, corr, id, "rejected")
+      notifyMaker(next, tx.initiatedBy, {
+        category: "transaction",
+        title: requestCorrection ? "Correction requested" : "Submission rejected",
+        message: `${id} was rejected by ${actor.displayName}: ${text(reason)}`,
+        link: `/admin/transactions?view=${id}`,
+      })
+      return rejected
+    })
+  },
+
+  /* ------------------------------------------------- loan review ---- */
+
+  async approveLoan(id, note) {
+    await delay()
+    const check = authorize("loans", "review")
+    if (!check.ok) return check
+    const { actor, data } = check
+    const loan = data.loans.find((l) => l.id === id)
+    if (!loan) return fail("not_found", "Loan not found.")
+    if (text(note).length > 500) return fail("validation_error", "Keep the decision note under 500 characters.", { note: "Keep the decision note under 500 characters." })
+    const blocker = firstFailure(loanApprovalChecks(data, loan, actor.id, Date.now()))
+    if (blocker) return refuseCheck(data, actor, "loan.approve", "loan", id, blocker)
+    return atomically(data, actor, "loan.approve", "loan", id, (next, corr) => {
+      const updated: Loan = { ...loan, status: "approved", decidedAt: Date.now(), decidedBy: actor.id, decisionReason: text(note) || "Approved after independent appraisal.", assignedReviewerId: actor.id }
+      next.loans = replace(next.loans, updated)
+      addApproval(next, { itemType: "loan", itemId: id, action: "approved", actorId: actor.id, reason: updated.decisionReason })
+      addAudit(next, actor, corr, "loan.approved", "loan", id, `Approved loan ${id} for ${formatGhs(loan.principal)}. Funds move only after a separately verified disbursement.`, { before: { status: "pending_review" }, after: { status: "approved" } })
+      closeOverdueReviewExceptions(next, actor, corr, id, "approved")
+      notifyMaker(next, loan.recordedBy, { category: "loan", title: "Loan approved", message: `${id} was approved by ${actor.displayName}. Disbursement still needs a verified posting.`, link: `/admin/loans?view=${id}` })
+      addNotification(next, { category: "loan", title: "Approved loan awaiting disbursement", message: `${id} is approved and ready for a disbursement request.`, link: `/admin/loans?view=${id}`, audience: ["bank_officer"] })
+      return updated
+    })
+  },
+
+  async rejectLoan(id, reason) {
+    await delay()
+    const check = authorize("loans", "review")
+    if (!check.ok) return check
+    const { actor, data } = check
+    const loan = data.loans.find((l) => l.id === id)
+    if (!loan) return fail("not_found", "Loan not found.")
+    if (!required(reason, 10) || text(reason).length > 500) return fail("validation_error", "Give a rejection reason of 10–500 characters.", { reason: "Give a rejection reason of 10–500 characters." })
+    const blocker = firstFailure(loanDecisionChecks(data, loan, actor.id))
+    if (blocker) return refuseCheck(data, actor, "loan.reject", "loan", id, blocker)
+    return atomically(data, actor, "loan.reject", "loan", id, (next, corr) => {
+      const updated: Loan = { ...loan, status: "rejected", decidedAt: Date.now(), decidedBy: actor.id, decisionReason: text(reason), assignedReviewerId: actor.id }
+      next.loans = replace(next.loans, updated)
+      addApproval(next, { itemType: "loan", itemId: id, action: "rejected", actorId: actor.id, reason: text(reason) })
+      addAudit(next, actor, corr, "loan.rejected", "loan", id, `Rejected loan application ${id}. Reason: ${text(reason)}`, { before: { status: "pending_review" }, after: { status: "rejected" } })
+      closeOverdueReviewExceptions(next, actor, corr, id, "rejected")
+      notifyMaker(next, loan.recordedBy, { category: "loan", title: "Loan application rejected", message: `${id} was rejected by ${actor.displayName}: ${text(reason)}`, link: `/admin/loans?view=${id}` })
+      return updated
+    })
+  },
+
+  async returnLoanForCorrection(id, reason) {
+    await delay()
+    const check = authorize("loans", "review")
+    if (!check.ok) return check
+    const { actor, data } = check
+    const loan = data.loans.find((l) => l.id === id)
+    if (!loan) return fail("not_found", "Loan not found.")
+    if (!required(reason, 10) || text(reason).length > 500) return fail("validation_error", "Explain what must be corrected (10–500 characters).", { reason: "Explain what must be corrected (10–500 characters)." })
+    const blocker = firstFailure(loanDecisionChecks(data, loan, actor.id))
+    if (blocker) return refuseCheck(data, actor, "loan.return", "loan", id, blocker)
+    if (!canTransitionLoan(loan.status, "draft")) return refuse(data, actor, "loan.return", "loan", id, "invalid_transition", "This application cannot be returned.")
+    return atomically(data, actor, "loan.return", "loan", id, (next, corr) => {
+      const updated: Loan = { ...loan, status: "draft", decisionReason: `Returned for correction: ${text(reason)}`, assignedReviewerId: null, escalated: false }
+      next.loans = replace(next.loans, updated)
+      addApproval(next, { itemType: "loan", itemId: id, action: "correction_requested", actorId: actor.id, reason: text(reason) })
+      addAudit(next, actor, corr, "loan.returned_for_correction", "loan", id, `Returned ${id} to draft for correction. Reason: ${text(reason)}`, { before: { status: "pending_review" }, after: { status: "draft" } })
+      closeOverdueReviewExceptions(next, actor, corr, id, "returned for correction")
+      notifyMaker(next, loan.recordedBy, { category: "loan", title: "Loan returned for correction", message: `${id}: ${text(reason)}`, link: `/admin/loans?view=${id}` })
+      return updated
+    })
+  },
+
+  async addLoanNote(id, noteText) {
+    await delay()
+    const check = authorize("loans", "review")
+    if (!check.ok) return check
+    const { actor, data } = check
+    const loan = data.loans.find((l) => l.id === id)
+    if (!loan) return fail("not_found", "Loan not found.")
+    if (!required(noteText, 3) || text(noteText).length > 500) return fail("validation_error", "Notes must be 3–500 characters.", { note: "Notes must be 3–500 characters." })
+    return atomically(data, actor, "loan.note", "loan", id, (next, corr) => {
+      const updated: Loan = { ...loan, reviewNotes: [...loan.reviewNotes, { id: `${id}-N${loan.reviewNotes.length + 1}`, authorId: actor.id, at: Date.now(), text: text(noteText) }] }
+      next.loans = replace(next.loans, updated)
+      addAudit(next, actor, corr, "loan.note_added", "loan", id, `Added a review note to ${id}. Loan terms were not changed.`)
+      return updated
+    })
+  },
+
+  async requestLoanDisbursement(id, note) {
+    await delay()
+    const check = authorize("loans", "review")
+    if (!check.ok) return check
+    const { actor, data } = check
+    const loan = data.loans.find((l) => l.id === id)
+    if (!loan) return fail("not_found", "Loan not found.")
+    if (text(note).length > 500) return fail("validation_error", "Keep the note under 500 characters.", { note: "Keep the note under 500 characters." })
+    const blocker = firstFailure(disbursementRequestChecks(data, loan))
+    if (blocker) return refuseCheck(data, actor, "loan.disbursement_request", "loan", id, blocker)
+    return atomically(data, actor, "loan.disbursement_request", "loan", id, (next, corr) => {
+      const tx: Transaction = {
+        id: nextId("DEMO-TXN-", next.transactions, 6),
+        type: "loan_disbursement",
+        direction: "credit",
+        amount: loan.principal,
+        accountId: loan.accountId,
+        customerId: loan.customerId,
+        loanId: loan.id,
+        collectorId: null,
+        assignmentId: null,
+        batchId: null,
+        channel: "branch",
+        initiatedBy: actor.id,
+        createdAt: Date.now(),
+        status: "pending_verification",
+        assignedReviewerId: null,
+        escalated: false,
+        reviewedBy: null,
+        reviewedAt: null,
+        reviewReason: null,
+        reversalOf: null,
+        reversedBy: null,
+        notes: text(note) || `Disbursement of approved loan ${loan.id}.`,
+      }
+      next.transactions = [...next.transactions, tx]
+      addAudit(next, actor, corr, "loan.disbursement_requested", "transaction", tx.id, `Recorded disbursement ${tx.id} of ${formatGhs(loan.principal)} for loan ${loan.id}. It posts only after another officer verifies it.`, {
+        after: { status: "pending_verification", loan: loan.id, amount: String(loan.principal) },
+      })
+      addNotification(next, { category: "transaction", title: "Disbursement awaiting verification", message: `${tx.id} would disburse ${formatGhs(loan.principal)} for ${loan.id}. A different officer must verify it.`, link: `/admin/transactions?view=${tx.id}`, audience: ["administrator", "bank_officer"] })
+      return tx
+    })
+  },
+
+  /* --------------------------------------- reconciliation review ---- */
+
+  async beginReconciliationReview(batchId) {
+    return reconcile(batchId, "begin", "", (batch) => ({ ...batch, status: "under_review" }))
+  },
+
+  async markBatchMatched(batchId, note) {
+    return reconcile(batchId, "match", note, (batch) => ({ ...batch, status: "matched" }))
+  },
+
+  async flagBatchDiscrepancy(batchId, reason) {
+    return reconcile(batchId, "flag", reason, (batch) => ({ ...batch, status: "discrepancy" }))
+  },
+
+  async resolveBatchDiscrepancy(batchId, findings) {
+    return reconcile(batchId, "resolve", findings, (batch) => ({ ...batch, status: "resolved" }))
+  },
+
+  /* ---------------------------------------------- field supervision ---- */
+
+  async addAssignmentNote(id, noteText) {
+    await delay()
+    const check = authorize("verification", "oversee", "review")
+    if (!check.ok) return check
+    const { actor, data } = check
+    const assignment = data.assignments.find((a) => a.id === id)
+    if (!assignment) return fail("not_found", "Assignment not found.")
+    if (!required(noteText, 3) || text(noteText).length > 500) return fail("validation_error", "Notes must be 3–500 characters.", { note: "Notes must be 3–500 characters." })
+    return atomically(data, actor, "assignment.note", "assignment", id, (next, corr) => {
+      const updated: FieldAssignment = { ...assignment, notes: [...assignment.notes, { id: `${id}-N${assignment.notes.length + 1}`, authorId: actor.id, at: Date.now(), text: text(noteText) }] }
+      next.assignments = replace(next.assignments, updated)
+      addAudit(next, actor, corr, "assignment.note_added", "assignment", id, `Added a supervisor note to ${id}. The visit status was not changed.`)
+      return updated
+    })
+  },
+
+  async escalateAssignment(id, reason) {
+    await delay()
+    const check = authorize("verification", "oversee", "review")
+    if (!check.ok) return check
+    const { actor, data } = check
+    const assignment = data.assignments.find((a) => a.id === id)
+    if (!assignment) return fail("not_found", "Assignment not found.")
+    const status = effectiveAssignmentStatus(assignment, Date.now())
+    if (status === "completed" || status === "cancelled") return refuse(data, actor, "assignment.escalate", "assignment", id, "invalid_transition", `A ${status} visit has nothing left to escalate.`)
+    if (!required(reason, 10) || text(reason).length > 500) return fail("validation_error", "Give a reason of 10–500 characters.", { reason: "Give a reason of 10–500 characters." })
+    return atomically(data, actor, "assignment.escalate", "assignment", id, (next, corr) => {
+      const now = Date.now()
+      const open = next.exceptions.find((e) => e.entityId === id && e.status !== "resolved")
+      let exception: ExceptionCase
+      if (open) {
+        const severity = SEVERITY_ORDER[Math.min(SEVERITY_ORDER.indexOf(open.severity) + 1, SEVERITY_ORDER.length - 1)]
+        exception = { ...open, status: "escalated", severity, history: [...open.history, { at: now, actorId: actor.id, action: "Escalated", detail: text(reason) }] }
+        next.exceptions = replace(next.exceptions, exception)
+      } else {
+        exception = {
+          id: nextId("DEMO-EXC-", next.exceptions, 4),
+          type: status === "overdue" ? "overdue_assignment" : "missing_data",
+          severity: "high",
+          status: "escalated",
+          title: `Field visit ${id} escalated`,
+          description: `Escalated by ${actor.displayName} (visit ${status.replace("_", " ")}): ${text(reason)}`,
+          entityType: "assignment",
+          entityId: id,
+          financial: false,
+          assignedTo: null,
+          createdAt: now,
+          notes: [],
+          history: [{ at: now, actorId: actor.id, action: "Escalated", detail: text(reason) }],
+          resolution: null,
+        }
+        next.exceptions = [...next.exceptions, exception]
+      }
+      addAudit(next, actor, corr, "assignment.escalated", "assignment", id, `Escalated field visit ${id} as ${exception.id}. Reason: ${text(reason)}`, { after: { exception: exception.id } })
+      addNotification(next, { category: "assignment", title: "Field assignment issue escalated", message: `${id}: ${text(reason)}`, link: `/admin/assignments?view=${id}`, audience: ["administrator", "bank_officer"] })
+      return exception
+    })
+  },
+
+  async claimException(id) {
+    await delay()
+    const check = authorize("verification", "review")
+    if (!check.ok) return check
+    const { actor, data } = check
+    const existing = data.exceptions.find((e) => e.id === id)
+    if (!existing) return fail("not_found", "Exception not found.")
+    const standing = exceptionStanding(existing, actor.id)
+    if (standing === "closed") return refuse(data, actor, "exception.claim", "exception", id, "invalid_transition", "This exception is already resolved.")
+    if (standing === "other") return deny(data, actor, "exception.claim", "exception", id, `This exception is assigned to ${data.users.find((u) => u.id === existing.assignedTo)?.displayName ?? "another reviewer"} and cannot be taken over.`)
+    if (standing === "mine") return fail("conflict", "You are already investigating this exception.")
+    return atomically(data, actor, "exception.claim", "exception", id, (next, corr) => {
+      const updated: ExceptionCase = {
+        ...existing,
+        assignedTo: actor.id,
+        status: existing.status === "open" ? "investigating" : existing.status,
+        history: [...existing.history, { at: Date.now(), actorId: actor.id, action: "Investigation started", detail: `Taken by ${actor.displayName}` }],
+      }
+      next.exceptions = replace(next.exceptions, updated)
+      addAudit(next, actor, corr, "exception.investigation_started", "exception", id, `${actor.displayName} started investigating ${id}.`, { before: { assignedTo: "Unassigned", status: existing.status }, after: { assignedTo: actor.id, status: updated.status } })
+      return updated
+    })
+  },
+
   /* ------------------------------------------ notifications/settings ---- */
 
   async markNotificationsRead(ids) {
@@ -1140,7 +1831,8 @@ export const demoBankingService: BankingService = {
     const data = current()
     let changed = 0
     const notifications = data.notifications.map((n) => {
-      const target = ids === "all" ? n.audience.includes(sessionUser.role) : ids.includes(n.id)
+      if (!isNotificationFor(n, sessionUser.role, sessionUser.id)) return n
+      const target = ids === "all" || ids.includes(n.id)
       if (!target || n.readBy.includes(sessionUser.id)) return n
       changed += 1
       return { ...n, readBy: [...n.readBy, sessionUser.id] }

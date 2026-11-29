@@ -79,8 +79,38 @@ const router = createBrowserRouter([
         ],
       },
 
-      // Temporary destinations for roles whose dashboards arrive in Phases 4–6.
-      ...USER_ROLES.filter((role) => role !== "administrator").map((role) => ({
+      // Bank Officer portal (Phase 4): the same shared layout, fifteen pages.
+      {
+        element: <ProtectedRoute allowedRoles={["bank_officer"]} />,
+        children: [
+          {
+            path: "/officer",
+            lazy: { Component: async () => (await import("./pages/officer/OfficerPortal")).OfficerPortal },
+            children: [
+              { index: true, element: <Navigate to="/officer/dashboard" replace /> },
+              { path: "dashboard", lazy: { Component: async () => (await import("./pages/officer/OfficerDashboardPage")).OfficerDashboardPage } },
+              { path: "verification", lazy: { Component: async () => (await import("./pages/officer/VerificationPage")).VerificationPage } },
+              { path: "transactions", lazy: { Component: async () => (await import("./pages/officer/TransactionHistoryPage")).TransactionHistoryPage } },
+              { path: "accounts", lazy: { Component: async () => (await import("./pages/officer/CustomerAccountsPage")).CustomerAccountsPage } },
+              { path: "customers", lazy: { Component: async () => (await import("./pages/officer/CustomerRecordsPage")).CustomerRecordsPage } },
+              { path: "loans", lazy: { Component: async () => (await import("./pages/officer/LoanApplicationsPage")).LoanApplicationsPage } },
+              { path: "repayments", lazy: { Component: async () => (await import("./pages/officer/LoanRepaymentsPage")).LoanRepaymentsPage } },
+              { path: "collectors", lazy: { Component: async () => (await import("./pages/officer/CollectorMonitoringPage")).CollectorMonitoringPage } },
+              { path: "assignments", lazy: { Component: async () => (await import("./pages/officer/FieldAssignmentsPage")).FieldAssignmentsPage } },
+              { path: "reconciliation", lazy: { Component: async () => (await import("./pages/officer/CollectionReconciliationPage")).CollectionReconciliationPage } },
+              { path: "exceptions", lazy: { Component: async () => (await import("./pages/officer/OfficerExceptionsPage")).OfficerExceptionsPage } },
+              { path: "receipts", lazy: { Component: async () => (await import("./pages/officer/ReceiptsPage")).ReceiptsPage } },
+              { path: "reports", lazy: { Component: async () => (await import("./pages/officer/OfficerReportsPage")).OfficerReportsPage } },
+              { path: "notifications", lazy: { Component: async () => (await import("./pages/officer/OfficerNotificationsPage")).OfficerNotificationsPage } },
+              { path: "profile", lazy: { Component: async () => (await import("./pages/officer/OfficerProfilePage")).OfficerProfilePage } },
+              { path: "*", lazy: { Component: async () => (await import("./pages/NotFoundPage")).NotFoundPage } },
+            ],
+          },
+        ],
+      },
+
+      // Temporary destinations for roles whose dashboards arrive in Phases 5–6.
+      ...USER_ROLES.filter((role) => role !== "administrator" && role !== "bank_officer").map((role) => ({
         element: <ProtectedRoute allowedRoles={[role]} />,
         children: [
           {

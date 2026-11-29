@@ -6,11 +6,13 @@
  */
 import type {
   AssignmentStatus,
+  Direction,
   FieldAssignment,
   Loan,
   LoanStatus,
   Pesewas,
   ReconciliationBatch,
+  ReconciliationStatus,
   RepaymentInstallment,
   Timestamp,
   Transaction,
@@ -67,19 +69,38 @@ export function signedAmount(tx: Pick<Transaction, "direction" | "amount">): Pes
 }
 
 /**
- * Loan repayments (and their reversals) settle the loan, not the deposit
- * account they are linked to, so they never move the account balance.
+ * Loan repayments (and their reversals) settle the loan rather than the
+ * deposit account they reference. They are collected in cash outside the
+ * account, so they never move the account balance. A loan disbursement is
+ * the exception: it credits the borrower's account.
  */
-export function postsToAccount(tx: Transaction): boolean {
-  return tx.loanId === null && affectsBalance(tx.status)
+export function isLoanSettlement(tx: Pick<Transaction, "loanId" | "type">): boolean {
+  return tx.loanId !== null && tx.type !== "loan_disbursement"
 }
+
+export function postsToAccount(tx: Transaction): boolean {
+  return !isLoanSettlement(tx) && affectsBalance(tx.status)
+}
+
+/** The direction each ordinary transaction type must carry. Adjustments may go either way; reversals oppose their original. */
+export const EXPECTED_DIRECTION: Partial<Record<TransactionType, Direction>> = {
+  field_collection: "credit",
+  deposit: "credit",
+  loan_repayment: "credit",
+  loan_disbursement: "credit",
+  withdrawal: "debit",
+}
+
+/** Largest single amount the demo accepts for any posting: GHS 100,000.00. */
+export const MAX_POSTING: Pesewas = 10_000_000
 
 /**
  * A reversal can be requested only for an approved, non-reversal transaction
- * that has no reversal already pending or posted.
+ * that has no reversal already pending or posted. Disbursements are excluded:
+ * undoing one would also have to unwind the loan, which needs its own workflow.
  */
 export function canRequestReversal(tx: Transaction, all: readonly Transaction[]): boolean {
-  if (tx.status !== "approved" || tx.type === "reversal" || tx.reversedBy !== null) return false
+  if (tx.status !== "approved" || tx.type === "reversal" || tx.type === "loan_disbursement" || tx.reversedBy !== null) return false
   return !all.some((other) => other.reversalOf === tx.id && other.status !== "rejected")
 }
 
@@ -96,7 +117,10 @@ export const LOAN_ASSUMPTIONS = [
   "Flat interest is charged on the original principal for the whole term.",
   "Repayment is in equal monthly instalments starting one month after disbursement.",
   "Approved repayments settle the oldest unpaid instalment first.",
-  "Pending or rejected repayments do not reduce the outstanding amount.",
+  "Within an instalment, a payment is split between principal and interest in that instalment's own proportion; whole-pesewa rounding remainders go to interest.",
+  "Pending or rejected repayments do not reduce the outstanding amount, and a repayment larger than the outstanding amount cannot be approved.",
+  "Repayments are collected in cash and settle the loan directly; they never debit the borrower's deposit account.",
+  "Approval and disbursement are separate decisions: an approved loan is disbursed only when a second officer verifies the disbursement posting to the borrower's account.",
 ] as const
 
 export function loanTotalInterest(loan: Pick<Loan, "principal" | "annualRateBps" | "termMonths">): Pesewas {
@@ -137,10 +161,13 @@ export function buildRepaymentSchedule(loan: Loan, repaid: Pesewas, now: Timesta
     const total = principal + interest
     const paid = Math.min(total, remainingPaid)
     remainingPaid -= paid
+    // Pro-rata split in integers: principal share rounded down, remainder to interest.
+    const principalPaid = total === 0 ? 0 : Math.floor((principal * paid) / total)
+    const interestPaid = paid - principalPaid
     const dueDate = addMonths(loan.disbursedAt, n)
     const status: RepaymentInstallment["status"] =
       paid >= total ? "paid" : dueDate < now ? "overdue" : paid > 0 ? "partial" : dueDate - now < 31 * DAY_MS ? "due" : "upcoming"
-    instalments.push({ number: n, dueDate, principal, interest, total, paid, status })
+    instalments.push({ number: n, dueDate, principal, interest, total, paid, principalPaid, interestPaid, status })
   }
   return instalments
 }
@@ -150,32 +177,72 @@ export interface LoanPosition {
   repaid: Pesewas
   outstanding: Pesewas
   outstandingPrincipal: Pesewas
+  /** Scheduled interest not yet covered by approved repayments. */
+  remainingInterest: Pesewas
   arrears: Pesewas
   nextDue: RepaymentInstallment | null
 }
 
 export function computeLoanPosition(loan: Loan, repaid: Pesewas, now: Timestamp): LoanPosition {
   if (!DISBURSED_STATUSES.includes(loan.status)) {
-    return { totalPayable: loanTotalPayable(loan), repaid: 0, outstanding: 0, outstandingPrincipal: 0, arrears: 0, nextDue: null }
+    return { totalPayable: loanTotalPayable(loan), repaid: 0, outstanding: 0, outstandingPrincipal: 0, remainingInterest: 0, arrears: 0, nextDue: null }
   }
   const schedule = buildRepaymentSchedule(loan, repaid, now)
   const totalPayable = loanTotalPayable(loan)
   const outstanding = Math.max(0, totalPayable - repaid)
   let outstandingPrincipal = 0
+  let remainingInterest = 0
   let arrears = 0
   for (const item of schedule) {
-    const unpaid = item.total - item.paid
-    // Unpaid share of this instalment's principal.
-    outstandingPrincipal += item.total === 0 ? 0 : Math.round((item.principal * unpaid) / item.total)
-    if (item.dueDate < now) arrears += unpaid
+    outstandingPrincipal += item.principal - item.principalPaid
+    remainingInterest += item.interest - item.interestPaid
+    if (item.dueDate < now) arrears += item.total - item.paid
   }
   const nextDue = schedule.find((item) => item.paid < item.total) ?? null
-  return { totalPayable, repaid, outstanding, outstandingPrincipal, arrears, nextDue }
+  return { totalPayable, repaid, outstanding, outstandingPrincipal, remainingInterest, arrears, nextDue }
 }
 
 /** Draft applications are the only loans whose terms may be edited. */
 export function canEditLoan(loan: Loan): boolean {
   return loan.status === "draft"
+}
+
+/**
+ * Allowed loan status changes, centralized for every portal. Returning an
+ * application for correction moves it back to draft so the recording
+ * administrator can amend and resubmit it.
+ */
+export const LOAN_TRANSITIONS: Record<LoanStatus, readonly LoanStatus[]> = {
+  draft: ["pending_review"],
+  pending_review: ["approved", "rejected", "draft"],
+  approved: ["disbursed"],
+  rejected: [],
+  disbursed: ["active", "overdue", "completed"],
+  active: ["overdue", "completed"],
+  overdue: ["active", "completed"],
+  // Only an approved reversal of a repayment can reopen a completed loan.
+  completed: ["active", "overdue"],
+}
+
+export function canTransitionLoan(from: LoanStatus, to: LoanStatus): boolean {
+  return from === to || LOAN_TRANSITIONS[from].includes(to)
+}
+
+/**
+ * Loan status after an approved repayment (or reversal of one) changes what
+ * has been repaid. Loans without any approved repayment keep their status.
+ */
+export function loanStatusAfterSettlement(loan: Loan, position: LoanPosition): LoanStatus {
+  if (!DISBURSED_STATUSES.includes(loan.status)) return loan.status
+  if (position.outstanding === 0) return "completed"
+  // A newly disbursed loan stays "disbursed" until its first approved repayment.
+  if (position.repaid <= 0 && loan.status === "disbursed") return loan.status
+  return position.arrears > 0 ? "overdue" : "active"
+}
+
+/** A projected schedule for an application, as if disbursed at `from`. */
+export function projectedSchedule(loan: Loan, from: Timestamp): RepaymentInstallment[] {
+  return buildRepaymentSchedule({ ...loan, disbursedAt: from }, 0, from)
 }
 
 /* ----------------------------------------------------------- assignments -- */
@@ -218,6 +285,26 @@ export interface BatchTotals {
   rejected: Pesewas
   /** Declared cash minus approved postings. Non-zero means a discrepancy. */
   difference: Pesewas
+  /** Difference not accounted for by pending or rejected entries (shortfall or overage). */
+  unexplained: Pesewas
+}
+
+/**
+ * Reconciliation status changes, centralized. Pending batches are decided
+ * only once none of their entries await verification. A discrepancy must be
+ * taken under review before it can be resolved, and resolution requires the
+ * whole difference to be explained by recorded outcomes (see banking-workflow).
+ */
+export const RECONCILIATION_TRANSITIONS: Record<ReconciliationStatus, readonly ReconciliationStatus[]> = {
+  pending: ["matched", "discrepancy"],
+  discrepancy: ["under_review"],
+  under_review: ["matched", "resolved"],
+  matched: [],
+  resolved: [],
+}
+
+export function canTransitionBatch(from: ReconciliationStatus, to: ReconciliationStatus): boolean {
+  return RECONCILIATION_TRANSITIONS[from].includes(to)
 }
 
 export function computeBatchTotals(
@@ -234,7 +321,14 @@ export function computeBatchTotals(
     else if (tx.status === "pending_verification") pending += tx.amount
     else rejected += tx.amount
   }
-  return { declared: batch.declaredTotal, approved, pending, rejected, difference: batch.declaredTotal - approved }
+  return {
+    declared: batch.declaredTotal,
+    approved,
+    pending,
+    rejected,
+    difference: batch.declaredTotal - approved,
+    unexplained: batch.declaredTotal - approved - pending - rejected,
+  }
 }
 
 /* ------------------------------------------------------------- utilities -- */

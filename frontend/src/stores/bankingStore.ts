@@ -49,8 +49,8 @@ export const useBankingStore = create<BankingState & BankingActions>()((set, get
       touchNow()
       const refreshed = await bankingService.load()
       if (refreshed.ok) set({ data: refreshed.data, status: "ready", error: null })
-    } else if (result.error.code === "forbidden") {
-      // Denied attempts are written to the audit trail; refresh so it shows them.
+    } else if (result.error.code !== "unauthenticated" && result.error.code !== "service_unavailable") {
+      // Refused actions are written to the audit trail; refresh so it shows them.
       const refreshed = await bankingService.load()
       if (refreshed.ok) set({ data: refreshed.data })
     }

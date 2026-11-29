@@ -50,7 +50,7 @@ export function GlobalSearch({ portal }: { portal: PortalConfig }) {
     const map = new Map<SearchEntity, Result[]>()
     if (q.length < 2) return map
     const add = (entity: SearchEntity, result: Omit<Result, "entity">) => {
-      if (!portal.searchRoutes[entity]) return
+      if (!portal.recordRoutes[entity]) return
       const list = map.get(entity) ?? []
       if (list.length < LIMIT) list.push({ entity, ...result })
       map.set(entity, list)
@@ -86,12 +86,12 @@ export function GlobalSearch({ portal }: { portal: PortalConfig }) {
       if (matchesQuery(q, u.id, u.displayName, u.username, u.email)) add("user", { id: u.id, title: u.displayName, subtitle: `@${u.username} · ${u.email}` })
     }
     return map
-  }, [data, query, portal.searchRoutes])
+  }, [data, query, portal.recordRoutes])
 
   function select(result: Result) {
     setOpen(false)
     setQuery("")
-    navigate(`${portal.searchRoutes[result.entity]}?view=${encodeURIComponent(result.id)}`)
+    navigate(`${portal.recordRoutes[result.entity]}?view=${encodeURIComponent(result.id)}`)
   }
 
   const hasResults = [...results.values()].some((list) => list.length > 0)
@@ -106,12 +106,12 @@ export function GlobalSearch({ portal }: { portal: PortalConfig }) {
       >
         <Search aria-hidden="true" />
         <span className="truncate">
-          <span className="hidden sm:inline">Search customers, transactions, users…</span>
+          <span className="hidden sm:inline">{portal.searchPlaceholder}</span>
           <span className="sm:hidden">Search</span>
         </span>
         <Kbd className="ml-auto hidden sm:inline-flex">Ctrl K</Kbd>
       </Button>
-      <CommandDialog open={open} onOpenChange={setOpen} title="Search records" description="Search demo customers, transactions, accounts, loans, assignments and staff." className="sm:max-w-xl">
+      <CommandDialog open={open} onOpenChange={setOpen} title="Search records" description="Search the demo records this portal can open." className="sm:max-w-xl">
         <Command shouldFilter={false}>
           <CommandInput value={query} onValueChange={setQuery} placeholder="Type a name, reference or account number…" aria-label="Search records" />
           <CommandList className="max-h-[min(60svh,26rem)]">

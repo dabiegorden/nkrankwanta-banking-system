@@ -9,13 +9,13 @@ import { PageHeader } from "@/components/dashboard/PageHeader"
 import { ScrollableTabsList } from "@/components/dashboard/ScrollableTabsList"
 import { MiniStat, SimpleList } from "@/components/dashboard/RecordList"
 import { RecordLink } from "@/components/dashboard/RecordLink"
+import { RepaymentScheduleTable } from "@/components/dashboard/RepaymentScheduleTable"
 import { RowActions } from "@/components/dashboard/RowActions"
 import { SectionCard } from "@/components/dashboard/SectionCard"
 import { StatCard, StatGrid } from "@/components/dashboard/StatCard"
 import { StatusBadge } from "@/components/dashboard/StatusBadge"
 import { SearchFilter, SelectFilter } from "@/components/dashboard/TableFilters"
 import { Button } from "@/components/ui/button"
-import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs"
 import { useBankingAction } from "@/hooks/use-banking-action"
 import { useNow } from "@/hooks/use-now"
@@ -29,14 +29,6 @@ import { useBankingData } from "@/src/stores/bankingStore"
 import type { BankingDataset, Loan } from "@/src/types/banking.types"
 
 type Row = { loan: Loan; position: LoanPosition }
-
-const INSTALMENT_STATUS = {
-  paid: { label: "Paid", tone: "success" },
-  partial: { label: "Part paid", tone: "info" },
-  due: { label: "Due soon", tone: "primary" },
-  overdue: { label: "Overdue", tone: "warning" },
-  upcoming: { label: "Upcoming", tone: "neutral" },
-} as const
 
 export function LoansPage() {
   const data = useBankingData()
@@ -100,7 +92,7 @@ export function LoansPage() {
     <>
       <PageHeader
         title="Loan Management"
-        description="Loan applications, repayment schedules and repayment history. Independent approval and disbursement are part of the Bank Officer workflow (Phase 4)."
+        description="Loan applications, repayment schedules and repayment history. Independent approval and disbursement are decided in the Bank Officer portal; returned applications come back here as drafts."
         actions={
           <Button size="lg" onClick={() => setCreating(true)}>
             <FilePlus2 aria-hidden="true" /> Record application
@@ -209,37 +201,7 @@ function LoanDetails({ data, row, now }: { data: BankingDataset; row: Row; now: 
           {schedule.length === 0 ? (
             <p className="py-4 text-sm text-muted-foreground">A repayment schedule is generated when the loan is disbursed.</p>
           ) : (
-            <div className="overflow-hidden rounded-lg border border-border">
-              <Table>
-                <TableCaption className="sr-only">Repayment schedule for {loan.id}</TableCaption>
-                <TableHeader className="bg-surface">
-                  <TableRow className="hover:bg-transparent">
-                    <TableHead>#</TableHead>
-                    <TableHead>Due date</TableHead>
-                    <TableHead className="text-right">Principal</TableHead>
-                    <TableHead className="text-right">Interest</TableHead>
-                    <TableHead className="text-right">Instalment</TableHead>
-                    <TableHead className="text-right">Paid</TableHead>
-                    <TableHead>Status</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {schedule.map((i) => (
-                    <TableRow key={i.number}>
-                      <TableCell className="tabular-nums">{i.number}</TableCell>
-                      <TableCell className="tabular-nums">{formatDate(i.dueDate)}</TableCell>
-                      <TableCell className="text-right tabular-nums">{formatGhs(i.principal)}</TableCell>
-                      <TableCell className="text-right tabular-nums">{formatGhs(i.interest)}</TableCell>
-                      <TableCell className="text-right font-semibold tabular-nums">{formatGhs(i.total)}</TableCell>
-                      <TableCell className="text-right tabular-nums">{formatGhs(i.paid)}</TableCell>
-                      <TableCell>
-                        <StatusBadge status={INSTALMENT_STATUS[i.status]} />
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
+            <RepaymentScheduleTable schedule={schedule} caption={`Repayment schedule for ${loan.id}`} />
           )}
         </TabsContent>
         <TabsContent value="repayments" className="mt-3">
@@ -260,7 +222,7 @@ function LoanDetails({ data, row, now }: { data: BankingDataset; row: Row; now: 
         </TabsContent>
         <TabsContent value="approvals" className="mt-3">
           <SimpleList
-            empty="No review decisions yet. Independent approval belongs to the Bank Officer workflow (Phase 4)."
+            empty="No review decisions yet. Bank officers decide applications in their portal."
             items={approvals.map((a) => ({
               key: a.id,
               primary: <span className="text-sm font-medium capitalize">{a.action.replace("_", " ")}</span>,

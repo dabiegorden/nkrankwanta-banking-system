@@ -20,7 +20,7 @@ import { Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs"
 import { useBankingAction } from "@/hooks/use-banking-action"
 import { useNow } from "@/hooks/use-now"
 import { useViewParam } from "@/hooks/use-view-param"
-import { optionsOf, USER_STATUS } from "@/lib/banking-labels"
+import { APPROVAL_ACTION, optionsOf, USER_STATUS } from "@/lib/banking-labels"
 import { getIndex, officerStats, pendingItems, type OfficerStats } from "@/lib/banking-selectors"
 import { formatDate, formatDateTime, formatGhs } from "@/lib/format"
 import { matchesQuery } from "@/lib/utils"
@@ -28,13 +28,6 @@ import { useBankingData, useBankingStore } from "@/src/stores/bankingStore"
 import type { ApprovalRecord, BankingDataset, OfficerProfile, StaffUser } from "@/src/types/banking.types"
 
 type Row = { profile: OfficerProfile; user: StaffUser; stats: OfficerStats }
-
-const ACTION_LABEL: Record<ApprovalRecord["action"], string> = {
-  approved: "Approved",
-  rejected: "Rejected",
-  escalated: "Escalated",
-  reviewer_assigned: "Reviewer assigned",
-}
 
 export function OfficersPage() {
   const data = useBankingData()
@@ -228,10 +221,10 @@ function OfficerDetails({ data, row, now }: { data: BankingDataset; row: Row; no
             items={history.slice(0, 30).map((a) => ({
               key: a.id,
               primary: <RecordLink to={ITEM_ROUTE[a.itemType]} id={a.itemId} mono>{a.itemId}</RecordLink>,
-              secondary: `${ACTION_LABEL[a.action]} · ${formatDateTime(a.at)}${a.reason ? ` · ${a.reason}` : ""}`,
+              secondary: `${APPROVAL_ACTION[a.action].label} · ${formatDateTime(a.at)}${a.reason ? ` · ${a.reason}` : ""}`,
               trailing: (
                 <StatusBadge
-                  status={{ label: ACTION_LABEL[a.action], tone: a.action === "approved" ? "success" : a.action === "rejected" ? "danger" : "info" }}
+                  status={APPROVAL_ACTION[a.action]}
                 />
               ),
             }))}

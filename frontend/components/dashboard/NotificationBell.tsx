@@ -29,13 +29,14 @@ export function NotificationBell({ portal }: { portal: PortalConfig }) {
   const navigate = useNavigate()
   const now = useNow()
 
-  const notifications = visibleNotifications(data, portal.role)
+  const notifications = visibleNotifications(data, portal.role, userId)
   const unread = notifications.filter((n) => !n.readBy.includes(userId))
   const latest = notifications.slice(0, 6)
 
   async function openNotification(id: string, link: string | null) {
     await mutate((service) => service.markNotificationsRead([id]))
-    if (link) navigate(link)
+    const target = link ? portal.resolveLink(link) : null
+    if (target) navigate(target)
   }
 
   async function markAll() {

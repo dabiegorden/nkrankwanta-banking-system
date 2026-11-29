@@ -3,12 +3,10 @@ import { CirclePause, CirclePlay, Eye, Landmark, Lock, Pencil, Plus, WalletCards
 
 import { AccountFormDialog } from "@/components/admin/AccountFormDialog"
 import { StatusChangeDialog, type StatusChangeRequest } from "@/components/admin/StatusChangeDialog"
-import { DemoNotice } from "@/components/auth/DemoNotice"
+import { AccountDetails } from "@/components/dashboard/AccountDetails"
 import { DataTable, type DataTableColumn } from "@/components/dashboard/DataTable"
-import { DetailList } from "@/components/dashboard/DetailList"
 import { DetailSheet, RecordNotFound } from "@/components/dashboard/DetailSheet"
 import { PageHeader } from "@/components/dashboard/PageHeader"
-import { MiniStat, SimpleList } from "@/components/dashboard/RecordList"
 import { RecordLink } from "@/components/dashboard/RecordLink"
 import { RowActions } from "@/components/dashboard/RowActions"
 import { StatCard, StatGrid } from "@/components/dashboard/StatCard"
@@ -17,13 +15,13 @@ import { SearchFilter, SelectFilter } from "@/components/dashboard/TableFilters"
 import { Button } from "@/components/ui/button"
 import { useBankingAction } from "@/hooks/use-banking-action"
 import { useViewParam } from "@/hooks/use-view-param"
-import { ACCOUNT_STATUS, ACCOUNT_TYPE, optionsOf, TRANSACTION_STATUS, TRANSACTION_TYPE } from "@/lib/banking-labels"
-import { maskAccountNumber, pesewasToDecimal, postsToAccount } from "@/lib/banking-rules"
-import { accountBalance, customerName, getIndex, userName } from "@/lib/banking-selectors"
-import { formatDate, formatDateTime, formatGhs } from "@/lib/format"
+import { ACCOUNT_STATUS, ACCOUNT_TYPE, optionsOf } from "@/lib/banking-labels"
+import { isLoanSettlement, maskAccountNumber, pesewasToDecimal } from "@/lib/banking-rules"
+import { accountBalance, customerName, getIndex } from "@/lib/banking-selectors"
+import { formatDate, formatGhs } from "@/lib/format"
 import { matchesQuery } from "@/lib/utils"
 import { useBankingData } from "@/src/stores/bankingStore"
-import type { AccountStatus, BankAccount, BankingDataset } from "@/src/types/banking.types"
+import type { AccountStatus, BankAccount } from "@/src/types/banking.types"
 
 type Row = { account: BankAccount; balance: number; pending: number }
 
@@ -43,7 +41,7 @@ export function AccountsPage() {
     return data.accounts.map((account) => ({
       account,
       balance: accountBalance(data, account.id),
-      pending: (txByAccount.get(account.id) ?? []).filter((t) => t.status === "pending_verification" && t.loanId === null).reduce((n, t) => n + t.amount, 0),
+      pending: (txByAccount.get(account.id) ?? []).filter((t) => t.status === "pending_verification" && !isLoanSettlement(t)).reduce((n, t) => n + t.amount, 0),
     }))
   }, [data])
   const rows = all.filter(
@@ -173,57 +171,8 @@ export function AccountsPage() {
           )
         }
       >
-        {viewing ? <AccountDetails data={data} row={viewing} /> : <RecordNotFound label="Account" />}
+        {viewing ? <AccountDetails data={data} account={viewing.account} /> : <RecordNotFound label="Account" />}
       </DetailSheet>
     </>
-  )
-}
-
-function AccountDetails({ data, row }: { data: BankingDataset; row: Row }) {
-  const transactions = (getIndex(data).txByAccount.get(row.account.id) ?? []).filter((t) => t.loanId === null).sort((a, b) => b.createdAt - a.createdAt)
-  const posted = transactions.filter(postsToAccount)
-  const credits = posted.filter((t) => t.direction === "credit").reduce((n, t) => n + t.amount, 0)
-  const debits = posted.filter((t) => t.direction === "debit").reduce((n, t) => n + t.amount, 0)
-  return (
-    <div className="flex flex-col gap-5">
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <MiniStat label="Opening balance" value={formatGhs(row.account.openingBalance)} />
-        <MiniStat label="Approved credits" value={formatGhs(credits)} />
-        <MiniStat label="Approved debits" value={formatGhs(debits)} />
-        <MiniStat label="Current balance" value={formatGhs(row.balance)} />
-      </div>
-      <p className="text-xs text-muted-foreground">
-        Opening {formatGhs(row.account.openingBalance)} + credits {formatGhs(credits)} − debits {formatGhs(debits)} = {formatGhs(row.balance)}. {formatGhs(row.pending)} pending verification is not included.
-      </p>
-      <DetailList
-        items={[
-          { label: "Account number", value: `${maskAccountNumber(row.account.accountNumber)} (masked)` },
-          { label: "Account name", value: row.account.nickname },
-          { label: "Customer", value: <RecordLink to="/admin/customers" id={row.account.customerId}>{customerName(data, row.account.customerId)}</RecordLink> },
-          { label: "Opened", value: `${formatDate(row.account.openedAt)} by ${userName(data, row.account.openedBy)}` },
-        ]}
-      />
-      <DemoNotice title="Balances are derived, never edited">Corrections are made through linked reversals that an independent officer must approve.</DemoNotice>
-      <section>
-        <h3 className="mb-2 text-sm font-semibold">Transaction history ({transactions.length})</h3>
-        <SimpleList
-          empty="No transactions on this account yet."
-          items={transactions.slice(0, 40).map((t) => ({
-            key: t.id,
-            primary: <RecordLink to="/admin/transactions" id={t.id} mono>{t.id}</RecordLink>,
-            secondary: `${TRANSACTION_TYPE[t.type]} · ${formatDateTime(t.createdAt)}`,
-            trailing: (
-              <span className="flex flex-col items-end gap-1">
-                <span className="font-semibold tabular-nums">
-                  {t.direction === "debit" ? "−" : "+"}
-                  {formatGhs(t.amount)}
-                </span>
-                <StatusBadge status={TRANSACTION_STATUS[t.status]} />
-              </span>
-            ),
-          }))}
-        />
-      </section>
-    </div>
   )
 }

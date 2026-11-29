@@ -9,6 +9,8 @@ import {
   CUSTOMER_STATUS,
   ENTITY_TYPE,
   EXCEPTION_SEVERITY,
+  EXCEPTION_STATUS,
+  EXCEPTION_TYPE,
   LOAN_STATUS,
   RECONCILIATION_STATUS,
   TRANSACTION_STATUS,
@@ -28,15 +30,28 @@ import {
   customerName,
   getIndex,
   loanPosition,
+  pendingItems,
   userName,
 } from "@/lib/banking-selectors"
-import { formatDate, formatDateTime, formatGhs } from "@/lib/format"
+import { formatDate, formatDateTime, formatDuration, formatGhs } from "@/lib/format"
 import { ROLE_CONFIG } from "@/lib/roles"
 import type { BankingDataset } from "@/src/types/banking.types"
 
-export type ReportId = "customers" | "collectors" | "collections" | "transactions" | "loans" | "assignments" | "reconciliation" | "audit"
+export type ReportId =
+  | "customers"
+  | "collectors"
+  | "collections"
+  | "transactions"
+  | "loans"
+  | "assignments"
+  | "reconciliation"
+  | "audit"
+  | "verification"
+  | "workload"
+  | "loan_reviews"
+  | "exceptions"
 
-export type ReportFilterKind = "date" | "collector" | "officer" | "customer" | "status" | "granularity"
+export type ReportFilterKind = "date" | "collector" | "officer" | "customer" | "status" | "type" | "granularity"
 
 export interface ReportFilters {
   /** Inclusive local-day bounds as epoch ms; NaN when not set. */
@@ -46,6 +61,8 @@ export interface ReportFilters {
   officerId: string
   customerId: string
   status: string
+  /** Transaction type, for transaction-based reports. */
+  type: string
   granularity: "daily" | "monthly"
 }
 
@@ -237,7 +254,7 @@ export const REPORTS: ReportDefinition[] = [
     id: "transactions",
     title: "Transactions & verification",
     description: "Every transaction with maker, checker and verification outcome.",
-    filters: ["date", "collector", "officer", "customer", "status"],
+    filters: ["date", "type", "collector", "officer", "customer", "status"],
     statusOptions: optionsOf(TRANSACTION_STATUS),
     dateBasis: "Transaction date",
     build(data, f) {
@@ -248,6 +265,7 @@ export const REPORTS: ReportDefinition[] = [
             (!f.collectorId || t.collectorId === f.collectorId) &&
             (!f.officerId || t.reviewedBy === f.officerId || t.assignedReviewerId === f.officerId) &&
             (!f.customerId || t.customerId === f.customerId) &&
+            (!f.type || t.type === f.type) &&
             (!f.status || t.status === f.status)
         )
         .sort((a, b) => b.createdAt - a.createdAt)
@@ -462,7 +480,204 @@ export const REPORTS: ReportDefinition[] = [
       }
     },
   },
+  {
+    id: "verification",
+    title: "Daily transaction verification",
+    description: "Verification decisions by day: approved and rejected entries, values and turnaround time from submission to decision.",
+    filters: ["date", "type", "officer", "collector", "granularity"],
+    dateBasis: "Decision date",
+    build(data, f) {
+      const txs = data.transactions.filter(
+        (t) =>
+          t.reviewedAt !== null &&
+          inRange(t.reviewedAt, f) &&
+          (!f.type || t.type === f.type) &&
+          (!f.officerId || t.reviewedBy === f.officerId) &&
+          (!f.collectorId || t.collectorId === f.collectorId)
+      )
+      const buckets = new Map<number, { period: string; start: number; approved: number; rejected: number; approvedValue: number; turnaround: number }>()
+      const monthFmt = new Intl.DateTimeFormat("en-GH", { month: "short", year: "numeric" })
+      for (const t of txs) {
+        const date = new Date(t.reviewedAt!)
+        const start = f.granularity === "monthly" ? new Date(date.getFullYear(), date.getMonth(), 1).getTime() : startOfDay(t.reviewedAt!)
+        const bucket = buckets.get(start) ?? { period: f.granularity === "monthly" ? monthFmt.format(start) : formatDate(start), start, approved: 0, rejected: 0, approvedValue: 0, turnaround: 0 }
+        if (t.status === "rejected") bucket.rejected += 1
+        else {
+          bucket.approved += 1
+          bucket.approvedValue += t.amount
+        }
+        bucket.turnaround += t.reviewedAt! - t.createdAt
+        buckets.set(start, bucket)
+      }
+      const rows = [...buckets.values()]
+        .sort((a, b) => a.start - b.start)
+        .map((b) => ({ period: b.period, decisions: b.approved + b.rejected, approved: b.approved, rejected: b.rejected, approvedValue: b.approvedValue, turnaround: formatDuration(b.turnaround / Math.max(1, b.approved + b.rejected)) }))
+      const rejected = txs.filter((t) => t.status === "rejected").length
+      const avg = txs.length ? txs.reduce((n, t) => n + (t.reviewedAt! - t.createdAt), 0) / txs.length : 0
+      return {
+        summary: [
+          { label: "Decisions", value: count(txs.length) },
+          { label: "Approved", value: count(txs.length - rejected) },
+          { label: "Rejected", value: count(rejected) },
+          { label: "Rejection rate", value: txs.length ? `${((rejected / txs.length) * 100).toFixed(1)}%` : "—" },
+          { label: "Approved value", value: formatGhs(rows.reduce((n, r) => n + r.approvedValue, 0)) },
+          { label: "Average turnaround", value: txs.length ? formatDuration(avg) : "—" },
+        ],
+        columns: [
+          { key: "period", label: f.granularity === "monthly" ? "Month" : "Day" },
+          { key: "decisions", label: "Decisions", numeric: true },
+          { key: "approved", label: "Approved", numeric: true },
+          { key: "rejected", label: "Rejected", numeric: true },
+          { key: "approvedValue", label: "Approved value", money: true },
+          { key: "turnaround", label: "Average turnaround" },
+        ],
+        rows,
+        chart: { title: "Decisions per period", xKey: "period", valueKey: "decisions", valueLabel: "Decisions", money: false, data: rows.slice(-31) },
+      }
+    },
+  },
+  {
+    id: "workload",
+    title: "Pending verification workload",
+    description: "Everything awaiting an independent decision now, by reviewing officer, with waiting time and value.",
+    filters: ["type", "officer", "collector"],
+    build(data, f, now) {
+      const { txById } = getIndex(data)
+      const items = pendingItems(data, now).filter((p) => {
+        const tx = p.itemType === "transaction" ? txById.get(p.id) : undefined
+        if (f.type && tx?.type !== f.type) return false
+        if (f.collectorId && tx?.collectorId !== f.collectorId) return false
+        return !f.officerId || (f.officerId === "unassigned" ? p.reviewerId === null : p.reviewerId === f.officerId)
+      })
+      const byReviewer = tally(items, (p) => (p.reviewerId ? userName(data, p.reviewerId) : "Unassigned"))
+      return {
+        summary: [
+          { label: "Awaiting decision", value: count(items.length) },
+          { label: "Unassigned", value: count(items.filter((p) => !p.reviewerId).length) },
+          { label: "Waiting over 24 hours", value: count(items.filter((p) => p.waitingMs > DAY_MS).length) },
+          { label: "Escalated", value: count(items.filter((p) => p.escalated).length) },
+          { label: "Pending value", value: formatGhs(items.reduce((n, p) => n + p.amount, 0)) },
+        ],
+        columns: [
+          { key: "ref", label: "Reference" },
+          { key: "category", label: "Category" },
+          { key: "customer", label: "Customer" },
+          { key: "submitter", label: "Submitted by" },
+          { key: "amount", label: "Amount", money: true },
+          { key: "waiting", label: "Waiting" },
+          { key: "reviewer", label: "Reviewer" },
+        ],
+        rows: items
+          .sort((a, b) => b.waitingMs - a.waitingMs)
+          .map((p) => ({
+            ref: p.id,
+            category: p.category,
+            customer: customerName(data, p.customerId),
+            submitter: userName(data, p.submittedBy),
+            amount: p.amount,
+            waiting: formatDuration(p.waitingMs),
+            reviewer: p.reviewerId ? userName(data, p.reviewerId) : "Unassigned",
+          })),
+        chart: { title: "Pending items by reviewer", xKey: "label", valueKey: "value", valueLabel: "Items", money: false, data: Object.entries(byReviewer).map(([label, value]) => ({ label, value })) },
+      }
+    },
+  },
+  {
+    id: "loan_reviews",
+    title: "Loan application reviews",
+    description: "Applications with their appraisal outcome, reviewing officer and time to decision.",
+    filters: ["date", "officer", "customer", "status"],
+    statusOptions: optionsOf(LOAN_STATUS),
+    dateBasis: "Application date",
+    build(data, f) {
+      const loans = data.loans.filter(
+        (l) =>
+          l.status !== "draft" &&
+          inRange(l.appliedAt, f) &&
+          (!f.officerId || l.decidedBy === f.officerId || l.assignedReviewerId === f.officerId) &&
+          (!f.customerId || l.customerId === f.customerId) &&
+          (!f.status || l.status === f.status)
+      )
+      const decided = loans.filter((l) => l.decidedAt !== null)
+      const byStatus = tally(loans, (l) => LOAN_STATUS[l.status].label)
+      return {
+        summary: [
+          { label: "Applications", value: count(loans.length) },
+          { label: "Awaiting review", value: count(loans.filter((l) => l.status === "pending_review").length) },
+          { label: "Approved or later", value: count(loans.filter((l) => l.status !== "pending_review" && l.status !== "rejected").length) },
+          { label: "Rejected", value: count(loans.filter((l) => l.status === "rejected").length) },
+          { label: "Principal requested", value: formatGhs(loans.reduce((n, l) => n + l.principal, 0)) },
+          { label: "Average decision time", value: decided.length ? formatDuration(decided.reduce((n, l) => n + (l.decidedAt! - l.appliedAt), 0) / decided.length) : "—" },
+        ],
+        columns: [
+          { key: "ref", label: "Loan" },
+          { key: "applied", label: "Applied" },
+          { key: "customer", label: "Customer" },
+          { key: "principal", label: "Principal", money: true },
+          { key: "status", label: "Status" },
+          { key: "reviewer", label: "Reviewing officer" },
+          { key: "decided", label: "Decided" },
+        ],
+        rows: loans
+          .sort((a, b) => b.appliedAt - a.appliedAt)
+          .map((l) => ({
+            ref: l.id,
+            applied: formatDate(l.appliedAt),
+            customer: customerName(data, l.customerId),
+            principal: l.principal,
+            status: LOAN_STATUS[l.status].label,
+            reviewer: userName(data, l.decidedBy ?? l.assignedReviewerId),
+            decided: l.decidedAt ? formatDate(l.decidedAt) : "—",
+          })),
+        chart: { title: "Applications by status", xKey: "label", valueKey: "value", valueLabel: "Applications", money: false, data: Object.entries(byStatus).map(([label, value]) => ({ label, value })) },
+      }
+    },
+  },
+  {
+    id: "exceptions",
+    title: "Operational exceptions",
+    description: "Raised exceptions with category, severity, assignment and resolution status.",
+    filters: ["date", "status"],
+    statusOptions: optionsOf(EXCEPTION_STATUS),
+    dateBasis: "Date raised",
+    build(data, f) {
+      const list = data.exceptions.filter((e) => inRange(e.createdAt, f) && (!f.status || e.status === f.status)).sort((a, b) => b.createdAt - a.createdAt)
+      const byType = tally(list, (e) => EXCEPTION_TYPE[e.type])
+      return {
+        summary: [
+          { label: "Exceptions", value: count(list.length) },
+          { label: "Open or investigating", value: count(list.filter((e) => e.status === "open" || e.status === "investigating").length) },
+          { label: "Escalated", value: count(list.filter((e) => e.status === "escalated").length) },
+          { label: "Resolved", value: count(list.filter((e) => e.status === "resolved").length) },
+          { label: "Financial", value: count(list.filter((e) => e.financial).length) },
+        ],
+        columns: [
+          { key: "ref", label: "Exception" },
+          { key: "raised", label: "Raised" },
+          { key: "type", label: "Category" },
+          { key: "severity", label: "Severity" },
+          { key: "record", label: "Related record" },
+          { key: "assigned", label: "Assigned to" },
+          { key: "status", label: "Status" },
+        ],
+        rows: list.map((e) => ({
+          ref: e.id,
+          raised: formatDateTime(e.createdAt),
+          type: EXCEPTION_TYPE[e.type],
+          severity: EXCEPTION_SEVERITY[e.severity].label,
+          record: `${ENTITY_TYPE[e.entityType]} ${e.entityId}`,
+          assigned: e.assignedTo ? userName(data, e.assignedTo) : "Unassigned",
+          status: EXCEPTION_STATUS[e.status].label,
+        })),
+        chart: { title: "Exceptions by category", xKey: "label", valueKey: "value", valueLabel: "Exceptions", money: false, data: Object.entries(byType).map(([label, value]) => ({ label, value })) },
+      }
+    },
+  },
 ]
+
+/** Reports available to each portal. Bank officers have no audit or user-activity reports. */
+export const ADMIN_REPORT_IDS: readonly ReportId[] = ["customers", "collectors", "collections", "transactions", "loans", "assignments", "reconciliation", "audit"]
+export const OFFICER_REPORT_IDS: readonly ReportId[] = ["verification", "transactions", "workload", "collectors", "collections", "loan_reviews", "loans", "reconciliation", "exceptions"]
 
 export function getReport(id: ReportId): ReportDefinition {
   return REPORTS.find((r) => r.id === id)!

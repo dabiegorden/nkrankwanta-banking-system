@@ -1,31 +1,29 @@
 import { useMemo, useState } from "react"
-import { CheckCircle2, Eye, Flag, MessageSquarePlus, ShieldAlert, Siren, UserCheck, UserRoundSearch } from "lucide-react"
+import { CheckCircle2, Eye, Flag, ShieldAlert, Siren, UserCheck, UserRoundSearch } from "lucide-react"
 
 import { DemoNotice } from "@/components/auth/DemoNotice"
 import { ConfirmDialog } from "@/components/dashboard/ConfirmDialog"
 import { DataTable, type DataTableColumn } from "@/components/dashboard/DataTable"
-import { DetailList } from "@/components/dashboard/DetailList"
 import { DetailSheet, RecordNotFound } from "@/components/dashboard/DetailSheet"
+import { ExceptionDetails } from "@/components/dashboard/ExceptionDetails"
 import { FormDialog } from "@/components/dashboard/FormDialog"
-import { SelectField, TextareaField } from "@/components/dashboard/FormFields"
+import { SelectField } from "@/components/dashboard/FormFields"
 import { PageHeader } from "@/components/dashboard/PageHeader"
-import { SimpleList } from "@/components/dashboard/RecordList"
 import { RecordLink } from "@/components/dashboard/RecordLink"
 import { RowActions } from "@/components/dashboard/RowActions"
 import { StatCard, StatGrid } from "@/components/dashboard/StatCard"
 import { StatusBadge } from "@/components/dashboard/StatusBadge"
 import { SearchFilter, SelectFilter } from "@/components/dashboard/TableFilters"
 import { Button } from "@/components/ui/button"
-import { Spinner } from "@/components/ui/spinner"
 import { useBankingAction } from "@/hooks/use-banking-action"
 import { useNow } from "@/hooks/use-now"
 import { useViewParam } from "@/hooks/use-view-param"
-import { ENTITY_TYPE, EXCEPTION_SEVERITY, EXCEPTION_STATUS, EXCEPTION_TYPE, optionsOf } from "@/lib/banking-labels"
+import { EXCEPTION_SEVERITY, EXCEPTION_STATUS, EXCEPTION_TYPE, optionsOf } from "@/lib/banking-labels"
 import { userName } from "@/lib/banking-selectors"
 import { formatDateTime, formatRelative } from "@/lib/format"
 import { matchesQuery } from "@/lib/utils"
 import { useBankingData } from "@/src/stores/bankingStore"
-import type { BankingDataset, EntityType, ExceptionCase } from "@/src/types/banking.types"
+import type { EntityType, ExceptionCase } from "@/src/types/banking.types"
 
 const ENTITY_ROUTE: Partial<Record<EntityType, string>> = {
   customer: "/admin/customers",
@@ -185,76 +183,24 @@ export function ExceptionsPage() {
           )
         }
       >
-        {viewing ? <ExceptionDetails key={viewing.id} data={data} exception={viewing} /> : <RecordNotFound label="Exception" />}
+        {viewing ? (
+          <ExceptionDetails
+            key={viewing.id}
+            data={data}
+            exception={viewing}
+            canAddNote={viewing.status !== "resolved"}
+            notice={
+              viewing.financial &&
+              viewing.status !== "resolved" && (
+                <DemoNotice title="Financial exception">This involves money postings, so it must be resolved through independent review in the Bank Officer portal. Administrators can assign, annotate and escalate.</DemoNotice>
+              )
+            }
+          />
+        ) : (
+          <RecordNotFound label="Exception" />
+        )}
       </DetailSheet>
     </>
-  )
-}
-
-function ExceptionDetails({ data, exception: e }: { data: BankingDataset; exception: ExceptionCase }) {
-  const { pending, run } = useBankingAction()
-  const [note, setNote] = useState("")
-  const [noteError, setNoteError] = useState<string | undefined>()
-
-  async function addNote() {
-    const result = await run((s) => s.addExceptionNote(e.id, note), "Investigation note added", { toastError: false })
-    if (result.ok) {
-      setNote("")
-      setNoteError(undefined)
-    } else setNoteError(result.error.fields?.note ?? result.error.message)
-  }
-
-  return (
-    <div className="flex flex-col gap-5">
-      <p className="text-sm leading-relaxed text-subtle-foreground">{e.description}</p>
-      {e.financial && e.status !== "resolved" && (
-        <DemoNotice title="Financial exception">This involves money postings, so it must be resolved through independent bank officer review (Phase 4). Administrators can assign, annotate and escalate.</DemoNotice>
-      )}
-      <DetailList
-        items={[
-          { label: "Related record", value: <RecordLink to={ENTITY_ROUTE[e.entityType] ?? "/admin/audit-logs"} id={e.entityId}>{`${ENTITY_TYPE[e.entityType]} ${e.entityId}`}</RecordLink> },
-          { label: "Raised", value: formatDateTime(e.createdAt) },
-          { label: "Assigned to", value: e.assignedTo ? userName(data, e.assignedTo) : "Unassigned" },
-          { label: "Resolution", value: e.resolution ?? "Not resolved" },
-        ]}
-      />
-      <section>
-        <h3 className="mb-2 text-sm font-semibold">Investigation notes ({e.notes.length})</h3>
-        <SimpleList
-          empty="No notes yet."
-          items={e.notes.map((n) => ({ key: n.id, primary: <span className="text-sm whitespace-normal">{n.text}</span>, secondary: `${userName(data, n.authorId)} · ${formatDateTime(n.at)}` }))}
-        />
-        {e.status !== "resolved" && (
-          <form
-            className="mt-3 flex flex-col gap-2"
-            onSubmit={(event) => {
-              event.preventDefault()
-              if (!pending) void addNote()
-            }}
-          >
-            <TextareaField label="Add investigation note" value={note} maxLength={500} onChange={(ev) => setNote(ev.target.value)} error={noteError} />
-            <Button type="submit" variant="secondary" className="self-end" disabled={pending || !note.trim()}>
-              {pending ? <Spinner aria-hidden="true" /> : <MessageSquarePlus aria-hidden="true" />} Add note
-            </Button>
-          </form>
-        )}
-      </section>
-      <section>
-        <h3 className="mb-2 text-sm font-semibold">History</h3>
-        <ol className="flex flex-col gap-3 border-l border-border pl-4">
-          {[...e.history].reverse().map((h, i) => (
-            <li key={`${h.at}-${i}`} className="relative">
-              <span aria-hidden="true" className="absolute top-1.5 -left-[1.3rem] size-2 rounded-full bg-primary" />
-              <p className="text-sm font-medium">{h.action}</p>
-              <p className="text-xs text-muted-foreground">
-                {userName(data, h.actorId)} · {formatDateTime(h.at)}
-                {h.detail ? ` · ${h.detail}` : ""}
-              </p>
-            </li>
-          ))}
-        </ol>
-      </section>
-    </div>
   )
 }
 

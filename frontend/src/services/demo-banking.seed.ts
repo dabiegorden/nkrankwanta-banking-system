@@ -43,7 +43,7 @@ import type {
 } from "@/src/types/banking.types"
 
 export const DEMO_DATA_SEED = 20261127
-export const DATASET_SCHEMA_VERSION = 1
+export const DATASET_SCHEMA_VERSION = 2
 
 export const DEFAULT_SETTINGS: SystemSettings = {
   applicationName: "Nkrankwanta Community Bank Management System",
@@ -338,6 +338,7 @@ export function generateDemoDataset(now: number = Date.now(), seed: number = DEM
       disbursedAt: disbursed && decidedAt ? past(decidedAt + 2 * DAY_MS) : null,
       decisionReason:
         status === "rejected" ? "Affordability assessment not met under demo criteria." : decided ? "Demo appraisal complete." : null,
+      reviewNotes: [],
     })
   })
 
@@ -581,6 +582,30 @@ export function generateDemoDataset(now: number = Date.now(), seed: number = DEM
     original.reversedBy = String(reversal.key)
   }
 
+  // One approved loan already has a disbursement recorded by the officer who approved it,
+  // awaiting verification by a different officer (maker-checker on the posting itself).
+  const awaitingDisbursement = loans.find((l) => l.status === "approved" && l.decidedBy && l.decidedBy !== DEMO_IDENTITY.officer)
+  if (awaitingDisbursement?.decidedAt) {
+    pushDraft({
+      ...base,
+      type: "loan_disbursement",
+      direction: "credit",
+      amount: awaitingDisbursement.principal,
+      accountId: awaitingDisbursement.accountId,
+      customerId: awaitingDisbursement.customerId,
+      loanId: awaitingDisbursement.id,
+      channel: "branch",
+      initiatedBy: awaitingDisbursement.decidedBy!,
+      createdAt: Math.min(Math.max(awaitingDisbursement.decidedAt + 30 * 60_000, now - 3 * 60 * 60_000), now - 60_000),
+      status: "pending_verification",
+      assignedReviewerId: null,
+      reviewedBy: null,
+      reviewedAt: null,
+      reviewReason: null,
+      notes: `Disbursement of approved loan ${awaitingDisbursement.id} (demo).`,
+    })
+  }
+
   // Final ordering and identifiers.
   drafts.sort((a, b) => a.createdAt - b.createdAt)
   const idByKey = new Map<number, string>()
@@ -647,7 +672,7 @@ export function generateDemoDataset(now: number = Date.now(), seed: number = DEM
 
   /* --------------------------------------------------------- assignments -- */
   const assignments: FieldAssignment[] = []
-  const addAssignment = (partial: Omit<FieldAssignment, "id" | "area" | "createdAt" | "createdBy" | "updatedAt" | "cancellationReason"> & { createdAt?: number; cancellationReason?: string }) => {
+  const addAssignment = (partial: Omit<FieldAssignment, "id" | "area" | "createdAt" | "createdBy" | "updatedAt" | "cancellationReason" | "notes"> & { createdAt?: number; cancellationReason?: string }) => {
     const customer = customers.find((c) => c.id === partial.customerId)!
     const createdAt = partial.createdAt ?? Math.min(partial.scheduledFor - int(rng, 1, 4) * DAY_MS, now - DAY_MS)
     const assignment: FieldAssignment = {
@@ -658,6 +683,7 @@ export function generateDemoDataset(now: number = Date.now(), seed: number = DEM
       createdBy: chance(rng, 0.7) ? DEMO_IDENTITY.administrator : "demo-usr-002",
       updatedAt: createdAt,
       cancellationReason: partial.cancellationReason ?? null,
+      notes: [],
     }
     assignments.push(assignment)
     return assignment
@@ -916,7 +942,7 @@ export function generateDemoDataset(now: number = Date.now(), seed: number = DEM
 
   /* ------------------------------------------------------ notifications -- */
   const notifications: AppNotification[] = []
-  const notify = (n: Omit<AppNotification, "id" | "readBy" | "audience"> & { read?: boolean; audience?: UserRole[] }) => {
+  const notify = (n: Omit<AppNotification, "id" | "readBy" | "audience" | "recipientId"> & { read?: boolean; audience?: UserRole[]; recipientId?: string }) => {
     notifications.push({
       id: "",
       category: n.category,
@@ -925,6 +951,7 @@ export function generateDemoDataset(now: number = Date.now(), seed: number = DEM
       createdAt: n.createdAt,
       link: n.link,
       audience: n.audience ?? ["administrator"],
+      recipientId: n.recipientId ?? null,
       readBy: n.read ? [DEMO_IDENTITY.administrator] : [],
     })
   }
@@ -933,13 +960,20 @@ export function generateDemoDataset(now: number = Date.now(), seed: number = DEM
     notify({ category: "transaction", title: "Transaction awaiting verification", message: `${tx.id} was submitted and is pending independent verification.`, createdAt: tx.createdAt, link: `/admin/transactions?view=${tx.id}`, audience: ["administrator", "bank_officer"] })
   }
   for (const loan of loans.filter((l) => l.status === "pending_review").slice(-3)) {
-    notify({ category: "loan", title: "Loan application pending review", message: `${loan.id} is waiting for an officer review.`, createdAt: loan.appliedAt, link: `/admin/loans?view=${loan.id}`, read: loan.appliedAt < now - 2 * DAY_MS })
+    notify({ category: "loan", title: "Loan application pending review", message: `${loan.id} is waiting for an officer review.`, createdAt: loan.appliedAt, link: `/admin/loans?view=${loan.id}`, read: loan.appliedAt < now - 2 * DAY_MS, audience: ["administrator", "bank_officer"] })
+  }
+  // Reviews routed to a specific officer are announced to that officer only.
+  for (const tx of pendingTx.filter((t) => t.assignedReviewerId)) {
+    notify({ category: "transaction", title: "Transaction review assigned to you", message: `${tx.id} (${tx.type.replace("_", " ")}) was assigned to you for independent verification.`, createdAt: Math.min(tx.createdAt + 20 * 60_000, now), link: `/admin/transactions?view=${tx.id}`, audience: ["bank_officer"], recipientId: tx.assignedReviewerId! })
+  }
+  for (const loan of loans.filter((l) => l.status === "pending_review" && l.assignedReviewerId)) {
+    notify({ category: "loan", title: "Loan review assigned to you", message: `${loan.id} was assigned to you for appraisal and decision.`, createdAt: Math.min(loan.appliedAt + 30 * 60_000, now), link: `/admin/loans?view=${loan.id}`, audience: ["bank_officer"], recipientId: loan.assignedReviewerId! })
   }
   for (const customer of customers.filter((c) => now - c.registeredAt < 10 * DAY_MS)) {
     notify({ category: "customer", title: "New customer registered", message: `${customer.fullName} (${customer.id}) was registered.`, createdAt: customer.registeredAt, link: `/admin/customers?view=${customer.id}`, read: true })
   }
   for (const exception of exceptions.filter((e) => e.status !== "resolved").slice(-6)) {
-    notify({ category: exception.type === "overdue_assignment" ? "assignment" : exception.type === "reconciliation_discrepancy" ? "reconciliation" : "exception", title: exception.title, message: exception.description, createdAt: exception.createdAt, link: `/admin/exceptions?view=${exception.id}`, read: exception.severity === "low" })
+    notify({ category: exception.type === "overdue_assignment" ? "assignment" : exception.type === "reconciliation_discrepancy" ? "reconciliation" : "exception", title: exception.title, message: exception.description, createdAt: exception.createdAt, link: `/admin/exceptions?view=${exception.id}`, read: exception.severity === "low", audience: ["administrator", "bank_officer"] })
   }
   notify({ category: "system", title: "Demo dataset generated", message: "Fictional demonstration records were generated in this browser.", createdAt: now - 60_000, link: "/admin/settings", read: false })
   notifications.sort((a, b) => a.createdAt - b.createdAt).forEach((n, i) => (n.id = `DEMO-NTF-${pad(i + 1, 4)}`))

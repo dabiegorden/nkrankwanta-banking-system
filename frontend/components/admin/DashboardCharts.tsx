@@ -26,7 +26,7 @@ function moneyRow(value: unknown, name: unknown, item: { color?: string }, confi
 }
 
 /** Collapsible accessible table of the values behind a chart. */
-function ChartDataTable({ caption, headers, rows }: { caption: string; headers: string[]; rows: ReactNode[][] }) {
+export function ChartDataTable({ caption, headers, rows }: { caption: string; headers: string[]; rows: ReactNode[][] }) {
   return (
     <details className="group mt-2 text-xs print:hidden">
       <summary className="w-fit cursor-pointer rounded text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
@@ -154,6 +154,7 @@ const TYPE_COLORS: Record<TransactionType, string> = {
   field_collection: "var(--chart-1)",
   deposit: "var(--chart-2)",
   loan_repayment: "var(--chart-3)",
+  loan_disbursement: "var(--chart-4)",
   withdrawal: "var(--chart-4)",
   adjustment: "var(--chart-5)",
   reversal: "var(--chart-5)",
@@ -162,11 +163,12 @@ const TYPE_COLORS: Record<TransactionType, string> = {
 export function TypeDistributionChart({ data, from, to }: { data: BankingDataset; from: number; to: number }) {
   const slices = useMemo(() => {
     const raw = typeDistribution(data, from, to)
-    // Adjustments and reversals are rare; fold them into one "Other" slice.
-    const main = raw.filter((s) => s.type !== "adjustment" && s.type !== "reversal")
-    const other = raw.filter((s) => s.type === "adjustment" || s.type === "reversal")
+    // Adjustments, reversals and disbursements are rare; fold them into one "Other" slice.
+    const rare = (type: TransactionType) => type === "adjustment" || type === "reversal" || type === "loan_disbursement"
+    const main = raw.filter((s) => !rare(s.type))
+    const other = raw.filter((s) => rare(s.type))
     const merged = other.length
-      ? [...main, { type: "adjustment" as const, label: "Adjustments & reversals", count: other.reduce((n, s) => n + s.count, 0), value: other.reduce((n, s) => n + s.value, 0) }]
+      ? [...main, { type: "adjustment" as const, label: "Adjustments, reversals & disbursements", count: other.reduce((n, s) => n + s.count, 0), value: other.reduce((n, s) => n + s.value, 0) }]
       : main
     return merged.map((s) => ({ ...s, key: s.type, fill: TYPE_COLORS[s.type] }))
   }, [data, from, to])

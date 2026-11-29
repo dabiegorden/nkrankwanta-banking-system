@@ -10,6 +10,7 @@ import {
   DAY_MS,
   DISBURSED_STATUSES,
   effectiveAssignmentStatus,
+  isLoanSettlement,
   postsToAccount,
   signedAmount,
   startOfDay,
@@ -88,7 +89,7 @@ export function getIndex(data: BankingDataset): BankingIndex {
   const loanRepaid = new Map<string, Pesewas>()
   for (const tx of data.transactions) {
     if (postsToAccount(tx)) balances.set(tx.accountId, (balances.get(tx.accountId) ?? 0) + signedAmount(tx))
-    if (tx.loanId && affectsBalance(tx.status)) {
+    if (isLoanSettlement(tx) && tx.loanId && affectsBalance(tx.status)) {
       loanRepaid.set(tx.loanId, (loanRepaid.get(tx.loanId) ?? 0) + signedAmount(tx))
     }
   }
@@ -266,14 +267,19 @@ export function pendingItems(data: BankingDataset, now: Timestamp): PendingItem[
 
 /* ------------------------------------------------------- notifications -- */
 
-export function visibleNotifications(data: BankingDataset, role: UserRole): AppNotification[] {
+/** True when the notification is addressed to this user: their role, and either everyone in it or them personally. */
+export function isNotificationFor(n: AppNotification, role: UserRole, userId: string): boolean {
+  return n.audience.includes(role) && (n.recipientId === null || n.recipientId === userId)
+}
+
+export function visibleNotifications(data: BankingDataset, role: UserRole, userId: string): AppNotification[] {
   return data.notifications
-    .filter((n) => n.audience.includes(role) && data.settings.notificationCategories[n.category])
+    .filter((n) => isNotificationFor(n, role, userId) && data.settings.notificationCategories[n.category])
     .sort((a, b) => b.createdAt - a.createdAt)
 }
 
 export function unreadCount(data: BankingDataset, role: UserRole, userId: string): number {
-  return visibleNotifications(data, role).filter((n) => !n.readBy.includes(userId)).length
+  return visibleNotifications(data, role, userId).filter((n) => !n.readBy.includes(userId)).length
 }
 
 /* ---------------------------------------------------- dashboard metrics -- */
@@ -543,4 +549,61 @@ export function isUserReferenced(data: BankingDataset, userId: string): boolean 
 export function customerKycProgress(customer: Customer): { done: number; total: number } {
   const values = Object.values(customer.kyc)
   return { done: values.filter(Boolean).length, total: values.length }
+}
+
+/* -------------------------------------------------- officer workflows -- */
+
+/** The disbursement posting recorded for a loan that is still pending or approved, if any. */
+export function activeDisbursement(data: BankingDataset, loanId: string): Transaction | undefined {
+  return data.transactions.find((t) => t.loanId === loanId && t.type === "loan_disbursement" && t.status !== "rejected")
+}
+
+export interface VerificationPoint {
+  label: string
+  start: Timestamp
+  approved: number
+  rejected: number
+  submitted: number
+}
+
+/** Verification decisions (by decision time) and submissions per day for the last `days` days. */
+export function verificationTrend(data: BankingDataset, now: Timestamp, days: number): VerificationPoint[] {
+  const today = startOfDay(now)
+  const first = today - (days - 1) * DAY_MS
+  const dayFmt = new Intl.DateTimeFormat("en-GH", days <= 7 ? { weekday: "short" } : { day: "numeric", month: "short" })
+  const points: VerificationPoint[] = Array.from({ length: days }, (_, i) => {
+    const start = first + i * DAY_MS
+    return { label: dayFmt.format(start), start, approved: 0, rejected: 0, submitted: 0 }
+  })
+  const slot = (ts: Timestamp) => {
+    const i = Math.floor((startOfDay(ts) - first) / DAY_MS)
+    return i >= 0 && i < days ? points[i] : undefined
+  }
+  for (const tx of data.transactions) {
+    const created = slot(tx.createdAt)
+    if (created && tx.createdAt <= now) created.submitted += 1
+    if (!tx.reviewedAt || tx.reviewedAt > now) continue
+    const decided = slot(tx.reviewedAt)
+    if (!decided) continue
+    if (tx.status === "rejected") decided.rejected += 1
+    else decided.approved += 1
+  }
+  return points
+}
+
+/** Approve/reject decisions since a point in time, for one officer (or everyone when `userId` is null). */
+export function decisionsSince(
+  data: BankingDataset,
+  userId: string | null,
+  since: Timestamp,
+  itemType: ApprovalItemType = "transaction"
+): { approved: number; rejected: number } {
+  let approved = 0
+  let rejected = 0
+  for (const record of data.approvals) {
+    if (record.itemType !== itemType || record.at < since || (userId !== null && record.actorId !== userId)) continue
+    if (record.action === "approved") approved += 1
+    else if (record.action === "rejected") rejected += 1
+  }
+  return { approved, rejected }
 }

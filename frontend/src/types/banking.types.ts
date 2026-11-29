@@ -123,6 +123,8 @@ export interface Loan {
   decidedBy: string | null
   disbursedAt: Timestamp | null
   decisionReason: string | null
+  /** Reviewer notes added during appraisal. Never change the loan terms. */
+  reviewNotes: Note[]
 }
 
 export interface RepaymentInstallment {
@@ -132,6 +134,9 @@ export interface RepaymentInstallment {
   interest: Pesewas
   total: Pesewas
   paid: Pesewas
+  /** How `paid` is split, pro-rata to the instalment (see LOAN_ASSUMPTIONS). */
+  principalPaid: Pesewas
+  interestPaid: Pesewas
   status: "paid" | "partial" | "due" | "overdue" | "upcoming"
 }
 
@@ -170,6 +175,8 @@ export interface FieldAssignment {
   updatedAt: Timestamp
   cancellationReason: string | null
   transactionIds: string[]
+  /** Supervisor notes from administrators or bank officers. */
+  notes: Note[]
 }
 
 /* ----------------------------------------------------------- transactions -- */
@@ -179,6 +186,7 @@ export type TransactionType =
   | "deposit"
   | "withdrawal"
   | "loan_repayment"
+  | "loan_disbursement"
   | "adjustment"
   | "reversal"
 
@@ -214,7 +222,7 @@ export interface Transaction {
 }
 
 export type ApprovalItemType = "transaction" | "loan" | "reconciliation"
-export type ApprovalAction = "approved" | "rejected" | "escalated" | "reviewer_assigned"
+export type ApprovalAction = "approved" | "rejected" | "escalated" | "reviewer_assigned" | "correction_requested"
 
 export interface ApprovalRecord {
   id: string
@@ -345,8 +353,13 @@ export interface AppNotification {
   message: string
   createdAt: Timestamp
   audience: UserRole[]
+  /** When set, only this user (within the audience roles) sees the notification. */
+  recipientId: string | null
   readBy: string[]
-  /** In-app route to the related record. */
+  /**
+   * Canonical in-app path of the related record (administrator routes). Each
+   * portal maps it to its own page, or hides it when the role has no access.
+   */
   link: string | null
 }
 
@@ -477,6 +490,9 @@ export interface AssignmentInput {
 
 export type ProfileInput = Pick<StaffUser, "displayName" | "phone">
 
+/** Exception categories an officer can choose when escalating a pending item. */
+export type EscalationCategory = Extract<ExceptionType, "duplicate_suspected" | "missing_data" | "validation_failure" | "overdue_approval">
+
 /**
  * The banking operations every portal uses. The actor is always the signed-in
  * user; implementations must never trust an actor passed from the UI.
@@ -513,11 +529,36 @@ export interface BankingService {
   requestReversal(transactionId: string, reason: string): Promise<BankingResult<Transaction>>
 
   assignReviewer(itemType: ApprovalItemType, itemId: string, reviewerId: string): Promise<BankingResult>
-  escalateApproval(itemType: ApprovalItemType, itemId: string, reason: string): Promise<BankingResult>
+  /**
+   * Administrators escalate items waiting over 24 hours. Bank officers may
+   * escalate any pending item they can see, choosing the exception category.
+   */
+  escalateApproval(itemType: ApprovalItemType, itemId: string, reason: string, exceptionType?: EscalationCategory): Promise<BankingResult>
+
+  /* Independent review (bank officers). The actor is never the maker. */
+  claimReview(itemType: Exclude<ApprovalItemType, "reconciliation">, itemId: string): Promise<BankingResult>
+  approveTransaction(id: string, note: string): Promise<BankingResult<Transaction>>
+  rejectTransaction(id: string, reason: string, options: { requestCorrection: boolean }): Promise<BankingResult<Transaction>>
+
+  approveLoan(id: string, note: string): Promise<BankingResult<Loan>>
+  rejectLoan(id: string, reason: string): Promise<BankingResult<Loan>>
+  returnLoanForCorrection(id: string, reason: string): Promise<BankingResult<Loan>>
+  addLoanNote(id: string, text: string): Promise<BankingResult<Loan>>
+  /** Records a pending disbursement posting that a different officer must verify. */
+  requestLoanDisbursement(id: string, note: string): Promise<BankingResult<Transaction>>
 
   addReconciliationNote(batchId: string, text: string): Promise<BankingResult<ReconciliationBatch>>
+  beginReconciliationReview(batchId: string): Promise<BankingResult<ReconciliationBatch>>
+  markBatchMatched(batchId: string, note: string): Promise<BankingResult<ReconciliationBatch>>
+  flagBatchDiscrepancy(batchId: string, reason: string): Promise<BankingResult<ReconciliationBatch>>
+  resolveBatchDiscrepancy(batchId: string, findings: string): Promise<BankingResult<ReconciliationBatch>>
+
+  addAssignmentNote(id: string, text: string): Promise<BankingResult<FieldAssignment>>
+  escalateAssignment(id: string, reason: string): Promise<BankingResult<ExceptionCase>>
 
   assignException(id: string, userId: string): Promise<BankingResult<ExceptionCase>>
+  /** A bank officer takes an unassigned exception and starts the investigation. */
+  claimException(id: string): Promise<BankingResult<ExceptionCase>>
   addExceptionNote(id: string, text: string): Promise<BankingResult<ExceptionCase>>
   escalateException(id: string, reason: string): Promise<BankingResult<ExceptionCase>>
   resolveException(id: string, reason: string): Promise<BankingResult<ExceptionCase>>

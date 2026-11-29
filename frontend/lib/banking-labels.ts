@@ -1,5 +1,8 @@
 /** Human-readable labels and badge tones for every domain status and type. */
+import type { ReviewStanding } from "@/lib/banking-workflow"
 import type {
+  ApprovalAction,
+  EscalationCategory,
   AccountStatus,
   AccountType,
   AssignmentPriority,
@@ -107,8 +110,25 @@ export const TRANSACTION_TYPE: Record<TransactionType, string> = {
   deposit: "Deposit",
   withdrawal: "Withdrawal",
   loan_repayment: "Loan repayment",
+  loan_disbursement: "Loan disbursement",
   adjustment: "Adjustment",
   reversal: "Reversal",
+}
+
+export const APPROVAL_ACTION: Record<ApprovalAction, LabelTone> = {
+  approved: { label: "Approved", tone: "success" },
+  rejected: { label: "Rejected", tone: "danger" },
+  escalated: { label: "Escalated", tone: "warning" },
+  reviewer_assigned: { label: "Reviewer assigned", tone: "info" },
+  correction_requested: { label: "Correction requested", tone: "primary" },
+}
+
+/** Exception categories a reviewing officer can choose when escalating. */
+export const ESCALATION_CATEGORY: Record<EscalationCategory, string> = {
+  duplicate_suspected: "Suspected duplicate",
+  missing_data: "Missing or unclear evidence",
+  validation_failure: "Invalid amount or failed validation",
+  overdue_approval: "Overdue review",
 }
 
 export const RECONCILIATION_STATUS: Record<ReconciliationStatus, LabelTone> = {
@@ -177,4 +197,12 @@ export function optionsOf<K extends string>(map: Record<K, LabelTone | string>):
     const entry = map[value]
     return { value, label: typeof entry === "string" ? entry : entry.label }
   })
+}
+
+/** How the signed-in reviewer stands towards a pending item. */
+export const REVIEW_STANDING: Record<ReviewStanding, LabelTone> = {
+  assigned_to_me: { label: "Assigned to you", tone: "primary" },
+  unassigned: { label: "Unassigned", tone: "info" },
+  assigned_to_other: { label: "Assigned to another officer", tone: "neutral" },
+  own_submission: { label: "Your submission", tone: "warning" },
 }
