@@ -16,19 +16,24 @@ import {
   canTransitionAssignment,
   canTransitionBatch,
   canTransitionLoan,
+  computeBatchTotals,
   computeLoanPosition,
   DAY_MS,
   effectiveAssignmentStatus,
   isLoanSettlement,
   isReceiptEligible,
   loanStatusAfterSettlement,
+  maskAccountNumber,
   nextId,
   signedAmount,
   startOfDay,
 } from "@/lib/banking-rules"
-import { batchTotals, isNotificationFor } from "@/lib/banking-selectors"
+import { batchTotals, collectorOwnedIds, collectorSeesNotification, isNotificationFor, loanPosition, scopeDatasetForCollector } from "@/lib/banking-selectors"
 import {
+  assignmentWorkBlocker,
   batchActionState,
+  correctionBlocker,
+  declarableCollections,
   disbursementRequestChecks,
   exceptionResolutionBlocker,
   exceptionStanding,
@@ -38,13 +43,15 @@ import {
   reviewStanding,
   transactionApprovalChecks,
   transactionDecisionChecks,
+  validateCollection,
+  validateVisit,
   type WorkflowCheck,
 } from "@/lib/banking-workflow"
-import { formatGhs } from "@/lib/format"
+import { formatDate, formatDateTime, formatGhs } from "@/lib/format"
 import { can, type Permission, type PermissionLevel } from "@/lib/permissions"
 import { isUserRole } from "@/lib/roles"
 import { isValidEmail, isValidPhone, isValidUsername, normalizeIdentifier } from "@/lib/validation"
-import { ESCALATION_CATEGORY, SERVICE_AREAS } from "@/lib/banking-labels"
+import { ESCALATION_CATEGORY, SERVICE_AREAS, TRANSACTION_TYPE, VISIT_OUTCOME } from "@/lib/banking-labels"
 import { DATASET_SCHEMA_VERSION, DEMO_DATA_SEED, generateDemoDataset } from "@/src/services/demo-banking.seed"
 import { useAuthStore } from "@/src/stores/authStore"
 import type { UserRole } from "@/src/types/auth.types"
@@ -60,6 +67,9 @@ import type {
   BankingErrorCode,
   BankingResult,
   BankingService,
+  CollectionInput,
+  CollectionSubmission,
+  CollectorProfile,
   CustomerInput,
   DatasetMeta,
   EntityType,
@@ -67,6 +77,7 @@ import type {
   ExceptionSeverity,
   ExceptionType,
   FieldAssignment,
+  FieldVisit,
   Loan,
   LoanInput,
   ReconciliationBatch,
@@ -94,13 +105,14 @@ const ARRAY_KEYS = [
   "approvals", "receipts", "reconciliations", "exceptions", "auditEvents", "notifications",
 ] as const
 
-/** Structural check of stored data for a given schema version. */
+/** Structural check of stored data for a given schema version. Field visits arrived in schema 3. */
 function hasDatasetShape(value: unknown, version: number): boolean {
   if (!value || typeof value !== "object") return false
   const candidate = value as Partial<BankingDataset>
   if (candidate.meta?.schemaVersion !== version || typeof candidate.meta.generatedAt !== "number") return false
   if (!candidate.settings || typeof candidate.settings !== "object") return false
-  if (!ARRAY_KEYS.every((key) => Array.isArray(candidate[key]))) return false
+  const keys = version >= 3 ? [...ARRAY_KEYS, "visits" as const] : ARRAY_KEYS
+  if (!keys.every((key) => Array.isArray(candidate[key]))) return false
   return candidate.users!.every((u) => typeof u?.id === "string" && isUserRole(u.role))
 }
 
@@ -108,15 +120,22 @@ function isValidDataset(value: unknown): value is BankingDataset {
   return hasDatasetShape(value, DATASET_SCHEMA_VERSION)
 }
 
-/** Phase 3 records (schema 1): no loan or assignment notes, no notification recipients. */
-type DatasetV1 = Omit<BankingDataset, "meta" | "loans" | "assignments" | "notifications"> & {
+/** Phase 4 records (schema 2): no field visits, no collection details or correction links on transactions. */
+type TransactionV2 = Omit<Transaction, "collectedAt" | "collectionMethod" | "clientSubmissionId" | "correctionOf">
+type DatasetV2 = Omit<BankingDataset, "meta" | "visits" | "transactions"> & {
+  meta: Omit<DatasetMeta, "schemaVersion"> & { schemaVersion: 2 }
+  transactions: TransactionV2[]
+}
+
+/** Phase 3 records (schema 1): additionally no loan or assignment notes, no notification recipients. */
+type DatasetV1 = Omit<DatasetV2, "meta" | "loans" | "assignments" | "notifications"> & {
   meta: Omit<DatasetMeta, "schemaVersion"> & { schemaVersion: 1 }
   loans: Omit<Loan, "reviewNotes">[]
   assignments: Omit<FieldAssignment, "notes">[]
   notifications: Omit<AppNotification, "recipientId">[]
 }
 
-function systemAudit(data: BankingDataset, action: string, description: string): AuditEvent {
+function systemAudit(data: Pick<BankingDataset, "auditEvents">, action: string, description: string): AuditEvent {
   return {
     id: nextId("DEMO-AUD-", data.auditEvents, 6),
     at: Date.now(),
@@ -138,10 +157,10 @@ function systemAudit(data: BankingDataset, action: string, description: string):
  * Upgrades schema-1 records in place so demo changes made in Phase 3 survive.
  * Only new, empty fields are added; no existing record or amount is altered.
  */
-function migrateV1(v1: DatasetV1): BankingDataset {
-  const migrated: BankingDataset = {
+function migrateV1(v1: DatasetV1): DatasetV2 {
+  const migrated: DatasetV2 = {
     ...v1,
-    meta: { ...v1.meta, schemaVersion: DATASET_SCHEMA_VERSION },
+    meta: { ...v1.meta, schemaVersion: 2 },
     loans: v1.loans.map((loan) => ({ ...loan, reviewNotes: [] })),
     assignments: v1.assignments.map((assignment) => ({ ...assignment, notes: [] })),
     notifications: v1.notifications.map((n) => ({ ...n, recipientId: null })),
@@ -149,6 +168,26 @@ function migrateV1(v1: DatasetV1): BankingDataset {
   migrated.auditEvents = [
     ...migrated.auditEvents,
     systemAudit(migrated, "demo.migrated", "Upgraded stored demo records from schema version 1 to 2 (added loan review notes, assignment notes and notification recipients). No existing record was changed."),
+  ]
+  return migrated
+}
+
+/**
+ * Upgrades schema-2 records (Phase 4) in place so demo changes made earlier
+ * survive. Only new, empty fields are added: an empty field-visit list and
+ * null collection details on existing transactions. No amount, status,
+ * reference or decision is altered.
+ */
+function migrateV2(v2: DatasetV2): BankingDataset {
+  const migrated: BankingDataset = {
+    ...v2,
+    meta: { ...v2.meta, schemaVersion: DATASET_SCHEMA_VERSION },
+    visits: [],
+    transactions: v2.transactions.map((tx) => ({ ...tx, collectedAt: null, collectionMethod: null, clientSubmissionId: null, correctionOf: null })),
+  }
+  migrated.auditEvents = [
+    ...migrated.auditEvents,
+    systemAudit(migrated, "demo.migrated", "Upgraded stored demo records from schema version 2 to 3 (added field visits, collection dates and methods, submission identifiers and correction links). No existing record was changed."),
   ]
   return migrated
 }
@@ -169,7 +208,8 @@ function readStorage(): BankingDataset | null {
   try {
     const parsed: unknown = JSON.parse(raw)
     if (isValidDataset(parsed)) return parsed
-    if (hasDatasetShape(parsed, 1)) return migrateV1(parsed as DatasetV1)
+    if (hasDatasetShape(parsed, 2)) return migrateV2(parsed as DatasetV2)
+    if (hasDatasetShape(parsed, 1)) return migrateV2(migrateV1(parsed as DatasetV1))
   } catch {
     // Not valid JSON: handled as unreadable below.
   }
@@ -341,6 +381,12 @@ function addApproval(next: BankingDataset, record: Omit<ApprovalRecord, "id" | "
 function notifyMaker(next: BankingDataset, makerId: string, input: Pick<AppNotification, "category" | "title" | "message" | "link">) {
   const maker = next.users.find((u) => u.id === makerId)
   if (maker) addNotification(next, { ...input, audience: [maker.role], recipientId: maker.id })
+}
+
+/** Tells the collector who owns a field assignment or batch, in their own portal only. */
+function notifyCollector(next: BankingDataset, collectorId: string, input: Pick<AppNotification, "category" | "title" | "message" | "link">) {
+  const userId = next.collectors.find((c) => c.id === collectorId)?.userId
+  if (userId) addNotification(next, { ...input, audience: ["collector"], recipientId: userId })
 }
 
 /** Approved amount that has settled a loan: repayments minus reversed repayments. */
@@ -536,11 +582,214 @@ async function reconcile(batchId: string, action: BatchAction, note: string, app
     if (action === "flag") {
       addNotification(next, { category: "reconciliation", title: "Collection discrepancy flagged", message: `${batchId}: declared cash differs from approved postings by ${formatGhs(totals.difference)}.`, link: `/admin/reconciliation?view=${batchId}`, audience: ["administrator", "bank_officer"] })
     }
+    if (action !== "begin") {
+      const outcome = action === "match" ? "matched: declared cash equals approved postings" : action === "flag" ? `flagged with a ${formatGhs(Math.abs(totals.difference))} difference for review` : "resolved after officer review"
+      notifyCollector(next, batch.collectorId, { category: "reconciliation", title: "Reconciliation outcome", message: `Your collection batch ${batchId} for ${formatDate(batch.businessDate)} was ${outcome}.`, link: `/admin/reconciliation?view=${batchId}` })
+    }
     addAudit(next, actor, corr, spec.audit, "reconciliation", batchId, `${spec.verb} ${batchId}: declared ${formatGhs(totals.declared)}, approved ${formatGhs(totals.approved)}, difference ${formatGhs(totals.difference)}.${text(note) ? ` ${spec.textLabel}${text(note)}` : ""}`, {
       before: { status: batch.status },
       after: { status: updated.status, reviewer: actor.id },
     })
     return updated
+  })
+}
+
+/* --------------------------------------------------- collector helpers -- */
+
+type CollectorCheck = { ok: true; actor: StaffUser; data: BankingDataset; collector: CollectorProfile } | { ok: false; error: BankingError }
+
+/** The signed-in, active collector and their profile. Suspended collectors are refused and audited by `authorize`. */
+function authorizeCollector(): CollectorCheck {
+  const check = authorize("collections", "record")
+  if (!check.ok) return check
+  const collector = check.data.collectors.find((c) => c.userId === check.actor.id)
+  if (!collector) return deny(check.data, check.actor, "collections.no_profile", "user", check.actor.id, "Your account is not linked to a collector profile.")
+  return { ...check, collector }
+}
+
+/** Identical pending collections from the same collector inside this window are treated as duplicates. */
+const DUPLICATE_WINDOW_MS = 2 * 60_000
+
+/**
+ * Refuses a collector's field record. Business-rule refusals are audited.
+ * When the record came from the offline queue, plain validation failures are
+ * audited too and the collector is told in-app, so a failed synchronization
+ * is never silent.
+ */
+function refuseField(
+  data: BankingDataset,
+  actor: StaffUser,
+  action: string,
+  entityType: EntityType,
+  entityId: string,
+  code: BankingErrorCode,
+  message: string,
+  queuedAt: number | null,
+  fields?: Record<string, string>
+): { ok: false; error: BankingError } {
+  const audited = code !== "validation_error" || queuedAt !== null
+  if (audited) {
+    const result: AuditResult = code === "forbidden" ? "denied" : "failed"
+    const next: BankingDataset = { ...data, auditEvents: [...data.auditEvents, makeAudit(data, actor, action, entityType, entityId, `${queuedAt !== null ? "Offline record refused at synchronization: " : ""}${message}`, { result })] }
+    if (queuedAt !== null) {
+      addNotification(next, {
+        category: "system",
+        title: "Queued record needs attention",
+        message: `A record queued offline at ${formatDateTime(queuedAt)} could not be synchronized: ${message}`,
+        link: null,
+        audience: ["collector"],
+        recipientId: actor.id,
+      })
+    }
+    commit(next)
+  }
+  return fail(code, message, fields)
+}
+
+/** Repayments already waiting for verification on a loan; they count against what may still be collected. */
+function pendingRepayments(data: BankingDataset, loanId: string) {
+  return data.transactions.filter((t) => t.loanId === loanId && t.type === "loan_repayment" && t.status === "pending_verification").reduce((n, t) => n + t.amount, 0)
+}
+
+/** Moves a field assignment along a path of centralized transitions, or throws (inside `atomically`). */
+function advanceAssignment(next: BankingDataset, actor: StaffUser, corr: string, assignment: FieldAssignment, path: FieldAssignment["status"][], reason: string, patch: Partial<FieldAssignment> = {}) {
+  const now = Date.now()
+  let from = effectiveAssignmentStatus(assignment, now)
+  for (const to of path) {
+    if (!canTransitionAssignment(from, to)) throw new Error(`invalid assignment transition ${from} → ${to}`)
+    addAudit(next, actor, corr, `assignment.${to === "in_progress" ? "started" : to}`, "assignment", assignment.id, `${to === "in_progress" ? "Started" : "Submitted"} field visit ${assignment.id}. ${reason}`, { before: { status: from }, after: { status: to } })
+    from = to
+  }
+  const status = path.at(-1) as Exclude<FieldAssignment["status"], "overdue"> | undefined
+  next.assignments = replace(next.assignments, { ...assignment, ...patch, ...(status ? { status } : {}), updatedAt: now })
+}
+
+/**
+ * Submits a field collection (or a corrected resubmission) as one atomic
+ * change: pending transaction, visit record, assignment progress, audit and
+ * notifications. Balances never change here; only an independent officer's
+ * approval posts the amount.
+ */
+function submitFieldCollection(data: BankingDataset, actor: StaffUser, collector: CollectorProfile, input: CollectionInput, original: Transaction | null): BankingResult<CollectionSubmission> {
+  const action = original ? "transaction.correction_submit" : "transaction.collection_submit"
+  const queuedAt = input.queuedAt ?? null
+  const now = Date.now()
+
+  // Idempotency: the same device key always returns the record it first created.
+  const existing = data.transactions.find((t) => t.clientSubmissionId !== null && t.clientSubmissionId === input.clientSubmissionId)
+  if (existing) {
+    if (existing.initiatedBy !== actor.id || existing.correctionOf !== (original?.id ?? null)) {
+      return refuseField(data, actor, action, "transaction", existing.id, "conflict", "This submission identifier already belongs to a different record.", queuedAt)
+    }
+    return ok({ transaction: existing, visit: data.visits.find((v) => v.transactionId === existing.id) ?? null, duplicate: true })
+  }
+
+  const { fields, scope } = validateCollection(data, collector.id, input, now, original ?? undefined)
+  if (scope) return refuseField(data, actor, action, "customer", input.customerId, "forbidden", scope, queuedAt)
+  if (!fields.amount && !fields.loanId && input.type === "loan_repayment" && input.loanId) {
+    // Only the service holds the full repayment history needed for this check.
+    const loan = data.loans.find((l) => l.id === input.loanId)!
+    const owed = Math.max(0, loanPosition(data, loan, now).outstanding - pendingRepayments(data, loan.id))
+    if (input.amount > owed) fields.amount = `This exceeds the ${formatGhs(owed)} still owed on ${loan.id} after repayments already awaiting verification.`
+  }
+  if (Object.keys(fields).length) {
+    return refuseField(data, actor, action, "transaction", input.clientSubmissionId, "validation_error", queuedAt !== null ? Object.values(fields)[0] : "Check the highlighted fields.", queuedAt, fields)
+  }
+  const twin = data.transactions.find(
+    (t) => t.initiatedBy === actor.id && t.status === "pending_verification" && t.customerId === input.customerId && t.accountId === input.accountId && t.type === input.type && t.amount === input.amount && now - t.createdAt < DUPLICATE_WINDOW_MS
+  )
+  if (twin) {
+    return refuseField(data, actor, action, "transaction", twin.id, "conflict", `An identical collection (${twin.id}) was submitted moments ago and is awaiting verification. Duplicate submissions are blocked; check Collection History.`, queuedAt)
+  }
+
+  const assignment = input.assignmentId ? data.assignments.find((a) => a.id === input.assignmentId) : undefined
+  const customer = data.customers.find((c) => c.id === input.customerId)!
+  const account = data.accounts.find((a) => a.id === input.accountId)!
+  return atomically(data, actor, action, "transaction", input.clientSubmissionId, (next, corr) => {
+    const id = nextId("DEMO-TXN-", next.transactions, 6)
+    if (next.transactions.some((t) => t.id === id)) throw new Error("reference collision")
+    const tx: Transaction = {
+      id,
+      type: input.type,
+      direction: "credit",
+      amount: input.amount,
+      accountId: input.accountId,
+      customerId: input.customerId,
+      loanId: input.type === "loan_repayment" ? input.loanId : null,
+      collectorId: collector.id,
+      assignmentId: assignment?.id ?? null,
+      batchId: null,
+      channel: "field",
+      initiatedBy: actor.id,
+      createdAt: now,
+      status: "pending_verification",
+      assignedReviewerId: null,
+      escalated: false,
+      reviewedBy: null,
+      reviewedAt: null,
+      reviewReason: null,
+      reversalOf: null,
+      reversedBy: null,
+      notes: text(input.notes),
+      collectedAt: input.collectedAt,
+      collectionMethod: input.method,
+      clientSubmissionId: input.clientSubmissionId,
+      correctionOf: original?.id ?? null,
+    }
+    next.transactions = [...next.transactions, tx]
+    const offline = queuedAt !== null ? ` Recorded offline at ${formatDateTime(queuedAt)} and synchronized.` : ""
+
+    let visit: FieldVisit | null = null
+    if (original) {
+      if (assignment) next.assignments = replace(next.assignments, { ...assignment, transactionIds: [...assignment.transactionIds, id], updatedAt: now })
+      addAudit(next, actor, corr, "transaction.correction_submitted", "transaction", id, `Submitted ${id} (${formatGhs(tx.amount)}) as a corrected resubmission of rejected ${original.id} (${formatGhs(original.amount)}). The original record and its rejection are unchanged; the correction awaits a new independent review.${offline}`, {
+        after: { status: "pending_verification", correctionOf: original.id, amount: String(tx.amount) },
+      })
+    } else {
+      if (assignment) {
+        const from = effectiveAssignmentStatus(assignment, now)
+        advanceAssignment(next, actor, corr, assignment, from === "assigned" ? ["in_progress", "submitted"] : ["submitted"], `Collection ${id} recorded; the visit completes only when the collection is approved.`, { transactionIds: [...assignment.transactionIds, id] })
+      }
+      visit = {
+        id: nextId("DEMO-VIS-", next.visits, 4),
+        collectorId: collector.id,
+        customerId: input.customerId,
+        assignmentId: assignment?.id ?? null,
+        purpose: assignment?.purpose ?? (input.type === "loan_repayment" ? "loan_repayment" : "deposit_collection"),
+        outcome: "collection_received",
+        visitedAt: input.collectedAt,
+        recordedAt: now,
+        recordedBy: actor.id,
+        transactionId: id,
+        notes: text(input.notes),
+        followUpOn: null,
+        evidence: text(input.notes) ? "notes_only" : "none",
+        evidenceNote: "",
+        location: null,
+        clientSubmissionId: input.clientSubmissionId,
+      }
+      next.visits = [...next.visits, visit]
+      addAudit(next, actor, corr, "transaction.collection_submitted", "transaction", id, `Submitted ${TRANSACTION_TYPE[tx.type].toLowerCase()} ${id} of ${formatGhs(tx.amount)} for ${customer.fullName} (${maskAccountNumber(account.accountNumber)}). Pending independent verification; no balance changed.${offline}`, {
+        after: { status: "pending_verification", amount: String(tx.amount), visit: visit.id, assignment: assignment?.id ?? "none" },
+      })
+    }
+    const link = `/admin/transactions?view=${id}`
+    addNotification(next, {
+      category: "transaction",
+      title: original ? "Corrected collection awaiting verification" : "Collection awaiting verification",
+      message: `${id} (${formatGhs(tx.amount)}) from ${actor.displayName} for ${customer.fullName} needs independent verification.${original ? ` It corrects rejected ${original.id}.` : ""}`,
+      link,
+      audience: ["administrator", "bank_officer"],
+    })
+    addNotification(next, {
+      category: "transaction",
+      title: original ? "Corrected collection submitted" : "Collection submitted",
+      message: `${id} (${formatGhs(tx.amount)}) is awaiting independent verification. It has not been approved yet.`,
+      link,
+      audience: ["collector"],
+      recipientId: actor.id,
+    })
+    return { transaction: tx, visit, duplicate: false }
   })
 }
 
@@ -550,7 +799,9 @@ export const demoBankingService: BankingService = {
   async load() {
     // Simulate network latency on the first read only; later reads are refreshes.
     if (!dataset) await delay()
-    return ok(current())
+    // Like the backend API, a collector only ever receives their own field work.
+    const session = useAuthStore.getState().user
+    return ok(session?.role === "collector" ? scopeDatasetForCollector(current(), session.id) : current())
   },
 
   getStorageMode() {
@@ -1054,7 +1305,7 @@ export const demoBankingService: BankingService = {
       transactionIds: [],
       notes: [],
     }
-    commit({
+    const next: BankingDataset = {
       ...data,
       assignments: [...data.assignments, assignment],
       auditEvents: [
@@ -1063,11 +1314,12 @@ export const demoBankingService: BankingService = {
           after: { status: "assigned", collector: input.collectorId, priority: input.priority },
         }),
       ],
-      notifications: [
-        ...data.notifications,
-        makeNotification(data, { category: "assignment", title: "Field visit assigned", message: `${assignment.id}: visit ${customer.fullName} in ${customer.area}.`, link: `/admin/assignments?view=${assignment.id}`, audience: ["administrator", "collector"] }),
-      ],
-    })
+    }
+    const link = `/admin/assignments?view=${assignment.id}`
+    addNotification(next, { category: "assignment", title: "Field visit assigned", message: `${assignment.id}: visit ${customer.fullName} in ${customer.area}.`, link, audience: ["administrator"] })
+    // Only the assigned collector is told; other collectors never see this visit.
+    notifyCollector(next, input.collectorId, { category: "assignment", title: "New field visit assigned", message: `${assignment.id}: visit ${customer.fullName} in ${customer.area} on ${formatDate(input.scheduledFor)}.`, link })
+    commit(next)
     return ok(assignment)
   },
 
@@ -1095,11 +1347,13 @@ export const demoBankingService: BankingService = {
       instructions: text(input.instructions),
       updatedAt: Date.now(),
     }
-    commit({
+    const next: BankingDataset = {
       ...data,
       assignments: replace(data.assignments, updated),
       auditEvents: [...data.auditEvents, makeAudit(data, actor, "assignment.updated", "assignment", id, `Updated field assignment ${id}.`, diff(existing, updated, ["customerId", "purpose", "expectedAmount", "scheduledFor", "priority", "instructions"]))],
-    })
+    }
+    notifyCollector(next, existing.collectorId, { category: "assignment", title: "Field visit updated", message: `${id}: details changed by ${actor.displayName}. Visit ${customer.fullName} on ${formatDate(updated.scheduledFor)}.`, link: `/admin/assignments?view=${id}` })
+    commit(next)
     return ok(updated)
   },
 
@@ -1115,18 +1369,20 @@ export const demoBankingService: BankingService = {
     if (!isActiveCollector(data, collectorId)) return fail("validation_error", "Suspended or archived collectors cannot receive assignments.", { collectorId: "Select an active collector." })
     if (!required(reason, 5)) return fail("validation_error", "Give a reason of at least 5 characters.", { reason: "Give a reason of at least 5 characters." })
     const updated = { ...existing, collectorId, status: "assigned" as const, updatedAt: Date.now() }
-    commit({
+    const next: BankingDataset = {
       ...data,
       assignments: replace(data.assignments, updated),
       auditEvents: [
         ...data.auditEvents,
         makeAudit(data, actor, "assignment.reassigned", "assignment", id, `Reassigned ${id}. Reason: ${text(reason)}`, { before: { collector: existing.collectorId }, after: { collector: collectorId } }),
       ],
-      notifications: [
-        ...data.notifications,
-        makeNotification(data, { category: "assignment", title: "Field visit reassigned", message: `${id} was reassigned to ${collectorId}.`, link: `/admin/assignments?view=${id}`, audience: ["administrator", "collector"] }),
-      ],
-    })
+    }
+    const link = `/admin/assignments?view=${id}`
+    addNotification(next, { category: "assignment", title: "Field visit reassigned", message: `${id} was reassigned to ${collectorId}.`, link, audience: ["administrator"] })
+    // The previous collector loses access to the visit, so their notice carries no link.
+    notifyCollector(next, existing.collectorId, { category: "assignment", title: "Field visit reassigned", message: `${id} was reassigned to another collector by ${actor.displayName} and is no longer in your workload.`, link: null })
+    notifyCollector(next, collectorId, { category: "assignment", title: "New field visit assigned", message: `${id} was reassigned to you. Scheduled for ${formatDate(updated.scheduledFor)}.`, link })
+    commit(next)
     return ok(updated)
   },
 
@@ -1141,11 +1397,13 @@ export const demoBankingService: BankingService = {
     if (!canTransitionAssignment(from, "cancelled")) return fail("invalid_transition", `A ${from.replace("_", " ")} visit cannot be cancelled.`)
     if (!required(reason, 5)) return fail("validation_error", "Give a reason of at least 5 characters.", { reason: "Give a reason of at least 5 characters." })
     const updated = { ...existing, status: "cancelled" as const, cancellationReason: text(reason), updatedAt: Date.now() }
-    commit({
+    const next: BankingDataset = {
       ...data,
       assignments: replace(data.assignments, updated),
       auditEvents: [...data.auditEvents, makeAudit(data, actor, "assignment.cancelled", "assignment", id, `Cancelled ${id}. Reason: ${text(reason)}`, { before: { status: from }, after: { status: "cancelled" } })],
-    })
+    }
+    notifyCollector(next, existing.collectorId, { category: "assignment", title: "Field visit cancelled", message: `${id} was cancelled by ${actor.displayName}: ${text(reason)}`, link: `/admin/assignments?view=${id}` })
+    commit(next)
     return ok(updated)
   },
 
@@ -1185,6 +1443,10 @@ export const demoBankingService: BankingService = {
       reversalOf: original.id,
       reversedBy: null,
       notes: text(reason),
+      collectedAt: null,
+      collectionMethod: null,
+      clientSubmissionId: null,
+      correctionOf: null,
     }
     commit({
       ...data,
@@ -1710,6 +1972,10 @@ export const demoBankingService: BankingService = {
         reversalOf: null,
         reversedBy: null,
         notes: text(note) || `Disbursement of approved loan ${loan.id}.`,
+        collectedAt: null,
+        collectionMethod: null,
+        clientSubmissionId: null,
+        correctionOf: null,
       }
       next.transactions = [...next.transactions, tx]
       addAudit(next, actor, corr, "loan.disbursement_requested", "transaction", tx.id, `Recorded disbursement ${tx.id} of ${formatGhs(loan.principal)} for loan ${loan.id}. It posts only after another officer verifies it.`, {
@@ -1736,6 +2002,160 @@ export const demoBankingService: BankingService = {
 
   async resolveBatchDiscrepancy(batchId, findings) {
     return reconcile(batchId, "resolve", findings, (batch) => ({ ...batch, status: "resolved" }))
+  },
+
+  /* ---------------------------------------------- field operations ---- */
+
+  async startFieldVisit(assignmentId) {
+    await delay()
+    const check = authorizeCollector()
+    if (!check.ok) return check
+    const { actor, data, collector } = check
+    const assignment = data.assignments.find((a) => a.id === assignmentId)
+    if (!assignment) return fail("not_found", "Assignment not found.")
+    if (assignment.collectorId !== collector.id) return deny(data, actor, "assignment.start", "assignment", assignmentId, "This field assignment belongs to another collector.")
+    const now = Date.now()
+    const from = effectiveAssignmentStatus(assignment, now)
+    if (assignment.status === "in_progress") return fail("conflict", "This visit is already in progress.")
+    const blocker = assignmentWorkBlocker(assignment, now)
+    if (blocker || !canTransitionAssignment(from, "in_progress")) return refuse(data, actor, "assignment.start", "assignment", assignmentId, "invalid_transition", blocker ?? `A ${from.replace("_", " ")} visit cannot be started.`)
+    return atomically(data, actor, "assignment.start", "assignment", assignmentId, (next, corr) => {
+      advanceAssignment(next, actor, corr, assignment, ["in_progress"], "The collector is on the way to the customer.")
+      return next.assignments.find((a) => a.id === assignmentId)!
+    })
+  },
+
+  async recordFieldVisit(input) {
+    await delay()
+    const check = authorizeCollector()
+    if (!check.ok) return check
+    const { actor, data, collector } = check
+    const queuedAt = input.queuedAt ?? null
+    const existing = data.visits.find((v) => v.clientSubmissionId !== null && v.clientSubmissionId === input.clientSubmissionId)
+    if (existing) {
+      if (existing.recordedBy !== actor.id) return refuseField(data, actor, "visit.record", "assignment", existing.id, "conflict", "This submission identifier already belongs to a different record.", queuedAt)
+      return ok({ visit: existing, duplicate: true })
+    }
+    const now = Date.now()
+    const { fields, scope } = validateVisit(data, collector.id, input, now)
+    if (scope) return refuseField(data, actor, "visit.record", "customer", input.customerId, "forbidden", scope, queuedAt)
+    if (Object.keys(fields).length) {
+      return refuseField(data, actor, "visit.record", "assignment", input.assignmentId ?? input.customerId, "validation_error", queuedAt !== null ? Object.values(fields)[0] : "Check the highlighted fields.", queuedAt, fields)
+    }
+    const assignment = input.assignmentId ? data.assignments.find((a) => a.id === input.assignmentId) : undefined
+    const customer = data.customers.find((c) => c.id === input.customerId)!
+    return atomically(data, actor, "visit.record", "assignment", input.assignmentId ?? input.customerId, (next, corr) => {
+      const visit: FieldVisit = {
+        id: nextId("DEMO-VIS-", next.visits, 4),
+        collectorId: collector.id,
+        customerId: input.customerId,
+        assignmentId: assignment?.id ?? null,
+        purpose: assignment?.purpose ?? input.purpose,
+        outcome: input.outcome,
+        visitedAt: input.visitedAt,
+        recordedAt: now,
+        recordedBy: actor.id,
+        transactionId: null,
+        notes: text(input.notes),
+        followUpOn: input.followUpOn,
+        evidence: input.evidence,
+        evidenceNote: text(input.evidenceNote),
+        location: input.location ? { source: input.location.source, description: text(input.location.description) } : null,
+        clientSubmissionId: input.clientSubmissionId,
+      }
+      next.visits = [...next.visits, visit]
+      if (assignment) {
+        const from = effectiveAssignmentStatus(assignment, now)
+        // A completed follow-up visit is submitted for supervisor review; any other outcome keeps the visit open.
+        const path: FieldAssignment["status"][] =
+          input.outcome === "customer_visited" ? (from === "assigned" ? ["in_progress", "submitted"] : ["submitted"]) : assignment.status === "in_progress" ? [] : ["in_progress"]
+        advanceAssignment(next, actor, corr, assignment, path, `Visit outcome: ${VISIT_OUTCOME[input.outcome].label.toLowerCase()}.`)
+      }
+      const offline = queuedAt !== null ? ` Recorded offline at ${formatDateTime(queuedAt)} and synchronized.` : ""
+      addAudit(next, actor, corr, "visit.recorded", "assignment", assignment?.id ?? visit.id, `Recorded field visit ${visit.id} to ${customer.fullName}: ${VISIT_OUTCOME[input.outcome].label.toLowerCase()}. No money was recorded.${input.followUpOn ? ` Follow-up on ${formatDate(input.followUpOn)}.` : ""}${offline}`, {
+        after: { visit: visit.id, outcome: input.outcome, location: input.location ? input.location.source : "none" },
+      })
+      if (assignment && input.outcome !== "customer_visited") {
+        addNotification(next, { category: "assignment", title: "Field visit not completed", message: `${assignment.id}: ${VISIT_OUTCOME[input.outcome].label} (${customer.fullName}). The visit stays open.`, link: `/admin/assignments?view=${assignment.id}`, audience: ["administrator", "bank_officer"] })
+      }
+      return { visit, duplicate: false }
+    })
+  },
+
+  async submitCollection(input) {
+    await delay()
+    const check = authorizeCollector()
+    if (!check.ok) return check
+    return submitFieldCollection(check.data, check.actor, check.collector, input, null)
+  },
+
+  async submitCorrectedCollection(originalId, input) {
+    await delay()
+    const check = authorizeCollector()
+    if (!check.ok) return check
+    const { actor, data, collector } = check
+    const original = data.transactions.find((t) => t.id === originalId)
+    if (!original) return fail("not_found", "Transaction not found.")
+    const replay = data.transactions.find((t) => t.clientSubmissionId !== null && t.clientSubmissionId === input.clientSubmissionId)
+    if (!replay) {
+      const blocker = correctionBlocker(data, original, actor.id)
+      if (blocker) return refuse(data, actor, "transaction.correction_submit", "transaction", originalId, original.initiatedBy !== actor.id ? "forbidden" : "invalid_transition", blocker)
+      if (input.customerId !== original.customerId || input.type !== original.type || input.loanId !== original.loanId || input.assignmentId !== original.assignmentId) {
+        return fail("validation_error", "A correction keeps the original customer, collection type, loan and visit. Only the amount, account, date, method and notes can change.")
+      }
+    }
+    return submitFieldCollection(data, actor, collector, input, original)
+  },
+
+  async submitCollectionDeclaration(input) {
+    await delay()
+    const check = authorizeCollector()
+    if (!check.ok) return check
+    const { actor, data, collector } = check
+    const now = Date.now()
+    const day = startOfDay(input.businessDate)
+    const fields: Record<string, string> = {}
+    if (!Number.isFinite(day) || day > startOfDay(now) || day < startOfDay(now) - 14 * DAY_MS) fields.businessDate = "Choose a business date within the last 14 days."
+    if (!Number.isInteger(input.declaredTotal) || input.declaredTotal < 0 || input.declaredTotal > 100 * 10_000_000) fields.declaredTotal = "Enter the cash total you are handing over."
+    if (text(input.note).length > 500) fields.note = "Keep the note under 500 characters."
+    const ids = [...new Set(input.transactionIds)]
+    if (!ids.length) fields.transactionIds = "Select at least one collection to declare."
+    if (Object.keys(fields).length) return fail("validation_error", "Check the highlighted fields.", fields)
+    const eligible = new Set(declarableCollections(data, collector.id, actor.id, day).map((t) => t.id))
+    for (const id of ids) {
+      if (eligible.has(id)) continue
+      const tx = data.transactions.find((t) => t.id === id)
+      if (!tx) return fail("not_found", `Collection ${id} was not found.`)
+      if (tx.collectorId !== collector.id && tx.initiatedBy !== actor.id) return deny(data, actor, "reconciliation.declare", "transaction", id, `${id} is not one of your collections.`)
+      const batch = data.reconciliations.find((b) => b.transactionIds.includes(id))
+      if (tx.batchId || batch) return refuse(data, actor, "reconciliation.declare", "transaction", id, "conflict", `${id} is already counted in batch ${tx.batchId ?? batch!.id}. A collection can be declared only once.`)
+      return fail("validation_error", `${id} does not belong to the selected business date.`, { transactionIds: `${id} does not belong to the selected business date.` })
+    }
+    return atomically(data, actor, "reconciliation.declare", "reconciliation", collector.id, (next, corr) => {
+      const id = nextId("DEMO-REC-", next.reconciliations, 4)
+      const batch: ReconciliationBatch = {
+        id,
+        collectorId: collector.id,
+        businessDate: day,
+        declaredTotal: input.declaredTotal,
+        transactionIds: ids,
+        reviewerId: null,
+        status: "pending",
+        escalated: false,
+        submittedAt: now,
+        notes: text(input.note) ? [{ id: `${id}-N1`, authorId: actor.id, at: now, text: `Collector declaration: ${text(input.note)}` }] : [],
+      }
+      next.reconciliations = [...next.reconciliations, batch]
+      // Only the batch link is recorded; amounts, statuses and decisions stay exactly as they were.
+      const included = new Set(ids)
+      next.transactions = next.transactions.map((t) => (included.has(t.id) ? { ...t, batchId: id } : t))
+      const totals = computeBatchTotals(batch, new Map(next.transactions.map((t) => [t.id, t])))
+      addAudit(next, actor, corr, "reconciliation.declared", "reconciliation", id, `Declared ${formatGhs(batch.declaredTotal)} cash for ${formatDate(day)} covering ${ids.length} collection(s): ${formatGhs(totals.approved)} approved, ${formatGhs(totals.pending)} pending, ${formatGhs(totals.rejected)} rejected. The declaration is reconciled independently by a bank officer.`, {
+        after: { status: "pending", declared: String(batch.declaredTotal), collections: String(ids.length) },
+      })
+      addNotification(next, { category: "reconciliation", title: "Collection declaration submitted", message: `${id}: ${actor.displayName} declared ${formatGhs(batch.declaredTotal)} for ${formatDate(day)} (${ids.length} collections).`, link: `/admin/reconciliation?view=${id}`, audience: ["administrator", "bank_officer"] })
+      return batch
+    })
   },
 
   /* ---------------------------------------------- field supervision ---- */
@@ -1830,8 +2250,11 @@ export const demoBankingService: BankingService = {
     if (!sessionUser) return fail("unauthenticated", "Your session has ended. Sign in again.")
     const data = current()
     let changed = 0
+    const collector = sessionUser.role === "collector" ? data.collectors.find((c) => c.userId === sessionUser.id) : undefined
+    const owned = collector ? collectorOwnedIds(data, collector.id, sessionUser.id) : null
+    const visible = (n: AppNotification) => (owned ? collectorSeesNotification(n, sessionUser.id, owned) : isNotificationFor(n, sessionUser.role, sessionUser.id))
     const notifications = data.notifications.map((n) => {
-      if (!isNotificationFor(n, sessionUser.role, sessionUser.id)) return n
+      if (!visible(n)) return n
       const target = ids === "all" || ids.includes(n.id)
       if (!target || n.readBy.includes(sessionUser.id)) return n
       changed += 1
@@ -1867,7 +2290,7 @@ export const demoBankingService: BankingService = {
   },
 
   async recordExport(entityType, description, rowCount) {
-    const check = authorize("reporting", "manage", "view")
+    const check = authorize("reporting", "manage", "view", "own")
     if (!check.ok) return check
     const { actor, data } = check
     commit({

@@ -1,9 +1,9 @@
-import { useState } from "react"
+import { useState, useSyncExternalStore } from "react"
 import { LogOut } from "lucide-react"
 import { Link, NavLink, useLocation } from "react-router"
 
 import { BrandMark } from "@/components/BrandLogo"
-import { isNavActive, type PortalConfig } from "@/components/dashboard/portal"
+import { findNavItem, type NavItem, type PortalConfig } from "@/components/dashboard/portal"
 import {
   Sidebar,
   SidebarContent,
@@ -24,6 +24,7 @@ import { useNow } from "@/hooks/use-now"
 import { cn } from "@/lib/utils"
 import { useAuthStore } from "@/src/stores/authStore"
 import { useBankingData } from "@/src/stores/bankingStore"
+import type { BankingDataset } from "@/src/types/banking.types"
 
 /** Role-specific navigation built on the official shadcn sidebar. */
 export function DashboardSidebar({ portal }: { portal: PortalConfig }) {
@@ -34,6 +35,7 @@ export function DashboardSidebar({ portal }: { portal: PortalConfig }) {
   const signOut = useAuthStore((state) => state.signOut)
   const { isMobile, setOpenMobile } = useSidebar()
   const [signingOut, setSigningOut] = useState(false)
+  const activePath = findNavItem(portal, pathname)?.item.to
 
   function closeOnMobile() {
     if (isMobile) setOpenMobile(false)
@@ -74,38 +76,9 @@ export function DashboardSidebar({ portal }: { portal: PortalConfig }) {
             </SidebarGroupLabel>
             <SidebarGroupContent>
               <SidebarMenu className="gap-0.5">
-                {group.items.map((item) => {
-                  const active = isNavActive(pathname, item.to)
-                  const count = item.badge?.(data, now, userId) ?? null
-                  return (
-                    <SidebarMenuItem key={item.to}>
-                      <SidebarMenuButton
-                        isActive={active}
-                        tooltip={item.title}
-                        className={cn(
-                          "h-9 gap-3 px-3 text-[0.9rem] text-subtle-foreground hover:text-foreground",
-                          "data-active:bg-primary data-active:font-semibold data-active:text-primary-foreground data-active:shadow-[0_6px_18px_-8px_rgba(255,128,80,0.7)] data-active:hover:bg-primary-hover data-active:hover:text-primary-foreground",
-                          count !== null && "pr-10"
-                        )}
-                        render={<NavLink to={item.to} onClick={closeOnMobile} aria-current={active ? "page" : undefined} />}
-                      >
-                        <item.icon aria-hidden="true" />
-                        <span>{item.title}</span>
-                      </SidebarMenuButton>
-                      {count !== null && (
-                        <SidebarMenuBadge
-                          className={cn(
-                            "top-2 right-2 rounded-full px-1.5 font-semibold",
-                            active ? "bg-primary-foreground/15 text-primary-foreground" : "bg-primary/90 text-primary-foreground"
-                          )}
-                        >
-                          {count > 99 ? "99+" : count}
-                          <span className="sr-only"> {item.badgeLabel}</span>
-                        </SidebarMenuBadge>
-                      )}
-                    </SidebarMenuItem>
-                  )
-                })}
+                {group.items.map((item) => (
+                  <NavItemRow key={item.to} item={item} active={item.to === activePath} data={data} now={now} userId={userId} onNavigate={closeOnMobile} />
+                ))}
               </SidebarMenu>
             </SidebarGroupContent>
           </SidebarGroup>
@@ -129,5 +102,42 @@ export function DashboardSidebar({ portal }: { portal: PortalConfig }) {
       </SidebarFooter>
       <SidebarRail />
     </Sidebar>
+  )
+}
+
+const noSubscription = () => () => {}
+
+/** One navigation link with its optional live count badge. */
+function NavItemRow({ item, active, data, now, userId, onNavigate }: { item: NavItem; active: boolean; data: BankingDataset; now: number; userId: string; onNavigate: () => void }) {
+  const live = useSyncExternalStore(item.liveBadge?.subscribe ?? noSubscription, () => item.liveBadge?.getCount(userId) ?? 0)
+  const dataCount = item.badge?.(data, now, userId) ?? null
+  const count = item.liveBadge ? live || null : dataCount
+  return (
+    <SidebarMenuItem>
+      <SidebarMenuButton
+        isActive={active}
+        tooltip={item.title}
+        className={cn(
+          "h-9 gap-3 px-3 text-[0.9rem] text-subtle-foreground hover:text-foreground",
+          "data-active:bg-primary data-active:font-semibold data-active:text-primary-foreground data-active:shadow-[0_6px_18px_-8px_rgba(255,128,80,0.7)] data-active:hover:bg-primary-hover data-active:hover:text-primary-foreground",
+          count !== null && "pr-10"
+        )}
+        render={<NavLink to={item.to} onClick={onNavigate} aria-current={active ? "page" : undefined} />}
+      >
+        <item.icon aria-hidden="true" />
+        <span>{item.title}</span>
+      </SidebarMenuButton>
+      {count !== null && (
+        <SidebarMenuBadge
+          className={cn(
+            "top-2 right-2 rounded-full px-1.5 font-semibold",
+            active ? "bg-primary-foreground/15 text-primary-foreground" : "bg-primary/90 text-primary-foreground"
+          )}
+        >
+          {count > 99 ? "99+" : count}
+          <span className="sr-only"> {item.badgeLabel}</span>
+        </SidebarMenuBadge>
+      )}
+    </SidebarMenuItem>
   )
 }

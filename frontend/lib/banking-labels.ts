@@ -9,8 +9,10 @@ import type {
   AssignmentPurpose,
   AssignmentStatus,
   AuditResult,
+  CollectionMethod,
   CustomerStatus,
   EntityType,
+  EvidenceStatus,
   ExceptionSeverity,
   ExceptionStatus,
   ExceptionType,
@@ -20,6 +22,7 @@ import type {
   TransactionStatus,
   TransactionType,
   UserStatus,
+  VisitOutcome,
 } from "@/src/types/banking.types"
 
 /** Fictional service areas used for customers, collectors and field visits. */
@@ -113,6 +116,26 @@ export const TRANSACTION_TYPE: Record<TransactionType, string> = {
   loan_disbursement: "Loan disbursement",
   adjustment: "Adjustment",
   reversal: "Reversal",
+}
+
+export const COLLECTION_METHOD: Record<CollectionMethod, string> = {
+  cash: "Cash",
+  mobile_money: "Mobile money (reference only)",
+}
+
+export const VISIT_OUTCOME: Record<VisitOutcome, LabelTone> = {
+  customer_visited: { label: "Customer visited", tone: "success" },
+  collection_received: { label: "Collection received", tone: "primary" },
+  customer_unavailable: { label: "Customer unavailable", tone: "warning" },
+  follow_up_required: { label: "Follow-up required", tone: "info" },
+  no_collection: { label: "No collection received", tone: "neutral" },
+  unable_to_complete: { label: "Unable to complete visit", tone: "danger" },
+}
+
+export const EVIDENCE_STATUS: Record<EvidenceStatus, string> = {
+  none: "No evidence recorded",
+  notes_only: "Visit notes only",
+  reference_recorded: "Fictional reference recorded",
 }
 
 export const APPROVAL_ACTION: Record<ApprovalAction, LabelTone> = {

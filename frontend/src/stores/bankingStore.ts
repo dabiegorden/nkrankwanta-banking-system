@@ -10,6 +10,7 @@ import { create } from "zustand"
 
 import { touchNow } from "@/hooks/use-now"
 import { bankingService } from "@/src/services/banking.service"
+import { useAuthStore } from "@/src/stores/authStore"
 import type { BankingDataset, BankingResult, BankingService } from "@/src/types/banking.types"
 
 export type BankingStatus = "idle" | "loading" | "ready" | "error"
@@ -28,6 +29,9 @@ type BankingActions = {
   resetDemoData: () => Promise<BankingResult<BankingDataset>>
 }
 
+/** Increases on every identity change, so results loaded for an earlier user are dropped. */
+let loadGeneration = 0
+
 export const useBankingStore = create<BankingState & BankingActions>()((set, get) => ({
   data: null,
   status: "idle",
@@ -37,13 +41,17 @@ export const useBankingStore = create<BankingState & BankingActions>()((set, get
     const { status } = get()
     if (status === "loading" || (status === "ready" && !options?.force)) return
     set({ status: "loading", error: null })
+    const generation = loadGeneration
     const result = await bankingService.load()
+    if (generation !== loadGeneration) return
     if (result.ok) set({ data: result.data, status: "ready" })
     else set({ status: "error", error: result.error.message })
   },
 
   async mutate(operation) {
+    const generation = loadGeneration
     const result = await operation(bankingService)
+    if (generation !== loadGeneration) return result
     if (result.ok) {
       // New records carry the current time; advance the shared clock so period filters include them.
       touchNow()
@@ -66,6 +74,19 @@ export const useBankingStore = create<BankingState & BankingActions>()((set, get
     return result
   },
 }))
+
+/*
+ * The snapshot is scoped to the signed-in user (a collector receives only
+ * their own records), so it is discarded whenever the identity changes —
+ * sign-out, session expiry or signing in as someone else — and reloaded
+ * for the next user. In-flight loads for a previous user are ignored.
+ */
+useAuthStore.subscribe((state, previous) => {
+  if (state.user?.id !== previous.user?.id) {
+    loadGeneration += 1
+    useBankingStore.setState({ data: null, status: "idle", error: null })
+  }
+})
 
 /** The loaded dataset. Only call beneath the dashboard layout, which waits for it. */
 export function useBankingData(): BankingDataset {

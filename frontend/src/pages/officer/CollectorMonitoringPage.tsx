@@ -2,7 +2,7 @@ import { useMemo, useState } from "react"
 import { BadgeCheck, Hourglass, UserX, Wallet } from "lucide-react"
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts"
 
-import { ChartDataTable } from "@/components/admin/DashboardCharts"
+import { ChartDataTable } from "@/components/dashboard/DashboardCharts"
 import { DemoNotice } from "@/components/auth/DemoNotice"
 import { DataTable, type DataTableColumn } from "@/components/dashboard/DataTable"
 import { DetailList } from "@/components/dashboard/DetailList"

@@ -36,8 +36,8 @@ import {
   CollectorPerformanceChart,
   TransactionTrendChart,
   TypeDistributionChart,
-} from "@/components/admin/DashboardCharts"
-import { WelcomeBanner } from "@/components/admin/WelcomeBanner"
+} from "@/components/dashboard/DashboardCharts"
+import { WelcomeBanner } from "@/components/dashboard/WelcomeBanner"
 import { PageHeader } from "@/components/dashboard/PageHeader"
 import { SectionCard } from "@/components/dashboard/SectionCard"
 import { StatCard } from "@/components/dashboard/StatCard"

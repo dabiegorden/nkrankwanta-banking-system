@@ -18,6 +18,7 @@ import {
   startOfDay,
 } from "@/lib/banking-rules"
 import { SERVICE_AREAS } from "@/lib/banking-labels"
+import { formatGhs } from "@/lib/format"
 import type { UserRole } from "@/src/types/auth.types"
 import type {
   AccountType,
@@ -32,6 +33,7 @@ import type {
   EntityType,
   ExceptionCase,
   FieldAssignment,
+  FieldVisit,
   Loan,
   LoanStatus,
   OfficerProfile,
@@ -43,7 +45,7 @@ import type {
 } from "@/src/types/banking.types"
 
 export const DEMO_DATA_SEED = 20261127
-export const DATASET_SCHEMA_VERSION = 2
+export const DATASET_SCHEMA_VERSION = 3
 
 export const DEFAULT_SETTINGS: SystemSettings = {
   applicationName: "Nkrankwanta Community Bank Management System",
@@ -343,7 +345,7 @@ export function generateDemoDataset(now: number = Date.now(), seed: number = DEM
   })
 
   /* ------------------------------------------------------- transactions -- */
-  type Draft = Omit<Transaction, "id"> & { key: number }
+  type Draft = Omit<Transaction, "id" | "collectedAt" | "collectionMethod" | "clientSubmissionId" | "correctionOf"> & { key: number }
   const drafts: Draft[] = []
   const balances = new Map(accounts.map((a) => [a.id, a.openingBalance]))
   let draftKey = 0
@@ -616,6 +618,11 @@ export function generateDemoDataset(now: number = Date.now(), seed: number = DEM
     id: idByKey.get(key)!,
     reversalOf: mapKey(rest.reversalOf),
     reversedBy: mapKey(rest.reversedBy),
+    // Seeded field entries were collected in cash and submitted straight away.
+    collectedAt: rest.channel === "field" ? rest.createdAt : null,
+    collectionMethod: rest.channel === "field" ? ("cash" as const) : null,
+    clientSubmissionId: null,
+    correctionOf: null,
   }))
   const txById = new Map(transactions.map((t) => [t.id, t]))
   const duplicateIds = duplicateKeys.map((key) => idByKey.get(key)!)
@@ -976,6 +983,47 @@ export function generateDemoDataset(now: number = Date.now(), seed: number = DEM
     notify({ category: exception.type === "overdue_assignment" ? "assignment" : exception.type === "reconciliation_discrepancy" ? "reconciliation" : "exception", title: exception.title, message: exception.description, createdAt: exception.createdAt, link: `/admin/exceptions?view=${exception.id}`, read: exception.severity === "low", audience: ["administrator", "bank_officer"] })
   }
   notify({ category: "system", title: "Demo dataset generated", message: "Fictional demonstration records were generated in this browser.", createdAt: now - 60_000, link: "/admin/settings", read: false })
+
+  // Collector notifications are addressed to the individual collector, never broadcast.
+  const collectorNote = (userId: string, n: Pick<AppNotification, "category" | "title" | "message" | "createdAt" | "link">) =>
+    notifications.push({ ...n, id: "", audience: ["collector"], recipientId: userId, readBy: n.createdAt < now - 2 * DAY_MS ? [userId] : [] })
+  for (const a of assignments.filter((x) => (x.status === "assigned" || x.status === "in_progress") && x.scheduledFor >= today - 7 * DAY_MS)) {
+    collectorNote(collectorUser(a.collectorId), { category: "assignment", title: "Field visit assigned", message: `${a.id}: visit ${customers.find((c) => c.id === a.customerId)!.fullName} in ${a.area}.`, createdAt: a.createdAt, link: `/admin/assignments?view=${a.id}` })
+  }
+  for (const tx of transactions.filter((t) => t.reviewedAt && t.collectorId && t.initiatedBy === collectorUser(t.collectorId) && now - t.reviewedAt < 7 * DAY_MS)) {
+    const rejected = tx.status === "rejected"
+    collectorNote(tx.initiatedBy, { category: "transaction", title: rejected ? "Submission rejected" : "Submission approved", message: `${tx.id} (${formatGhs(tx.amount)}) was ${rejected ? `rejected: ${tx.reviewReason ?? "no reason recorded"}` : "approved"}.`, createdAt: tx.reviewedAt!, link: `/admin/transactions?view=${tx.id}` })
+  }
+
+  /* -------------------------------------------------------------- visits -- */
+  // Every seeded collection made on a field visit has its visit record.
+  const visits: FieldVisit[] = []
+  for (const a of assignments) {
+    for (const txId of a.transactionIds) {
+      const tx = txById.get(txId)
+      if (!tx) continue
+      visits.push({
+        id: "",
+        collectorId: a.collectorId,
+        customerId: a.customerId,
+        assignmentId: a.id,
+        purpose: a.purpose,
+        outcome: "collection_received",
+        visitedAt: tx.collectedAt ?? tx.createdAt,
+        recordedAt: tx.createdAt,
+        recordedBy: tx.initiatedBy,
+        transactionId: tx.id,
+        notes: tx.notes,
+        followUpOn: null,
+        evidence: "notes_only",
+        evidenceNote: "",
+        location: null,
+        clientSubmissionId: null,
+      })
+    }
+  }
+  visits.sort((a, b) => a.visitedAt - b.visitedAt).forEach((v, i) => (v.id = `DEMO-VIS-${pad(i + 1, 4)}`))
+
   notifications.sort((a, b) => a.createdAt - b.createdAt).forEach((n, i) => (n.id = `DEMO-NTF-${pad(i + 1, 4)}`))
 
   return {
@@ -987,6 +1035,7 @@ export function generateDemoDataset(now: number = Date.now(), seed: number = DEM
     accounts,
     loans,
     assignments,
+    visits,
     transactions,
     approvals,
     receipts,

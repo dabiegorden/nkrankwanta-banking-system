@@ -18,7 +18,8 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { useBankingAction } from "@/hooks/use-banking-action"
 import { useViewParam } from "@/hooks/use-view-param"
-import { optionsOf, TRANSACTION_STATUS, TRANSACTION_TYPE } from "@/lib/banking-labels"
+import { COLLECTION_METHOD, optionsOf, TRANSACTION_STATUS, TRANSACTION_TYPE } from "@/lib/banking-labels"
+import { correctionFor } from "@/lib/banking-workflow"
 import { canRequestReversal, DAY_MS, maskAccountNumber, parseCedisToPesewas, pesewasToDecimal } from "@/lib/banking-rules"
 import { collectorName, customerName, getIndex, userName } from "@/lib/banking-selectors"
 import { formatDateTime, formatGhs, fromDateInputValue } from "@/lib/format"
@@ -241,6 +242,7 @@ function TransactionDetails({ data, tx }: { data: BankingDataset; tx: Transactio
   const receipt = index.receiptByTx.get(tx.id)
   const approvals = (index.approvalsByItem.get(tx.id) ?? []).slice().sort((a, b) => b.at - a.at)
   const pendingReversal = data.transactions.find((t) => t.reversalOf === tx.id && t.status === "pending_verification")
+  const correction = correctionFor(data, tx.id)
   return (
     <div className="flex flex-col gap-5">
       <div className="rounded-xl border border-border bg-surface p-4">
@@ -272,6 +274,9 @@ function TransactionDetails({ data, tx }: { data: BankingDataset; tx: Transactio
           ...(tx.batchId ? [{ label: "Reconciliation batch", value: <RecordLink to="/admin/reconciliation" id={tx.batchId} mono>{tx.batchId}</RecordLink> }] : []),
           ...(tx.reversalOf ? [{ label: "Reverses", value: <RecordLink to="/admin/transactions" id={tx.reversalOf} mono>{tx.reversalOf}</RecordLink> }] : []),
           ...(tx.reversedBy ? [{ label: "Reversed by", value: <RecordLink to="/admin/transactions" id={tx.reversedBy} mono>{tx.reversedBy}</RecordLink> }] : []),
+          ...(tx.collectedAt ? [{ label: "Collected in the field", value: `${formatDateTime(tx.collectedAt)}${tx.collectionMethod ? ` · ${COLLECTION_METHOD[tx.collectionMethod]}` : ""}` }] : []),
+          ...(tx.correctionOf ? [{ label: "Corrects rejected", value: <RecordLink to="/admin/transactions" id={tx.correctionOf} mono>{tx.correctionOf}</RecordLink> }] : []),
+          ...(correction ? [{ label: "Corrected by", value: <RecordLink to="/admin/transactions" id={correction.id} mono>{correction.id}</RecordLink> }] : []),
           ...(pendingReversal ? [{ label: "Pending reversal", value: <RecordLink to="/admin/transactions" id={pendingReversal.id} mono>{pendingReversal.id}</RecordLink> }] : []),
           { label: "Receipt", value: receipt ? `${receipt.id} · issued ${formatDateTime(receipt.issuedAt)}${tx.status === "reversed" ? " · voided by reversal" : ""}` : "No receipt (issued only for approved collections, deposits and repayments)", wide: true },
           { label: "Notes", value: tx.notes || "—", wide: true },

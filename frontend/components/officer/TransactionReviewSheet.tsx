@@ -17,10 +17,10 @@ import { Spinner } from "@/components/ui/spinner"
 import { Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs"
 import { useBankingAction } from "@/hooks/use-banking-action"
 import { useNow } from "@/hooks/use-now"
-import { ASSIGNMENT_PURPOSE, REVIEW_STANDING, TRANSACTION_STATUS, TRANSACTION_TYPE } from "@/lib/banking-labels"
+import { ASSIGNMENT_PURPOSE, COLLECTION_METHOD, REVIEW_STANDING, TRANSACTION_STATUS, TRANSACTION_TYPE } from "@/lib/banking-labels"
 import { maskAccountNumber } from "@/lib/banking-rules"
 import { collectorName, customerName, getIndex, userName } from "@/lib/banking-selectors"
-import { firstFailure, postingEffect, reviewStanding, transactionApprovalChecks, transactionDecisionChecks } from "@/lib/banking-workflow"
+import { correctionFor, firstFailure, postingEffect, reviewStanding, transactionApprovalChecks, transactionDecisionChecks } from "@/lib/banking-workflow"
 import { formatDate, formatDateTime, formatDuration, formatGhs } from "@/lib/format"
 import { cn } from "@/lib/utils"
 import { useAuthStore } from "@/src/stores/authStore"
@@ -166,6 +166,9 @@ function ReviewBody({ data, tx }: { data: BankingDataset; tx: Transaction }) {
               ...(tx.reviewReason ? [{ label: tx.status === "rejected" ? "Rejection reason" : "Reviewer note", value: tx.reviewReason, wide: true }] : []),
               ...(tx.reversalOf ? [{ label: "Reverses", value: <RecordLink to={routes.transaction} id={tx.reversalOf} mono>{tx.reversalOf}</RecordLink> }] : []),
               ...(tx.reversedBy ? [{ label: "Reversed by", value: <RecordLink to={routes.transaction} id={tx.reversedBy} mono>{tx.reversedBy}</RecordLink> }] : []),
+              ...(tx.collectedAt ? [{ label: "Collected in the field", value: `${formatDateTime(tx.collectedAt)}${tx.collectionMethod ? ` · ${COLLECTION_METHOD[tx.collectionMethod]}` : ""}` }] : []),
+              ...(tx.correctionOf ? [{ label: "Corrects rejected", value: <RecordLink to={routes.transaction} id={tx.correctionOf} mono>{tx.correctionOf}</RecordLink> }] : []),
+              ...(correctionFor(data, tx.id) ? [{ label: "Corrected by", value: <RecordLink to={routes.transaction} id={correctionFor(data, tx.id)!.id} mono>{correctionFor(data, tx.id)!.id}</RecordLink> }] : []),
               ...(tx.batchId ? [{ label: "Reconciliation batch", value: <RecordLink to={routes.reconciliation} id={tx.batchId} mono>{tx.batchId}</RecordLink> }] : []),
               {
                 label: "Receipt",
@@ -198,7 +201,7 @@ function ReviewBody({ data, tx }: { data: BankingDataset; tx: Transaction }) {
         </TabsContent>
 
         <TabsContent value="history" className="mt-4">
-          <RecordHistory data={data} ids={[tx.id, ...(tx.reversalOf ? [tx.reversalOf] : []), ...(tx.reversedBy ? [tx.reversedBy] : [])]} />
+          <RecordHistory data={data} ids={[tx.id, ...(tx.reversalOf ? [tx.reversalOf] : []), ...(tx.reversedBy ? [tx.reversedBy] : []), ...(tx.correctionOf ? [tx.correctionOf] : [])]} />
         </TabsContent>
       </Tabs>
 

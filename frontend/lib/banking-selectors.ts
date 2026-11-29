@@ -30,6 +30,7 @@ import type {
   Customer,
   ExceptionCase,
   FieldAssignment,
+  FieldVisit,
   Loan,
   OfficerProfile,
   Pesewas,
@@ -606,4 +607,135 @@ export function decisionsSince(
     else if (record.action === "rejected") rejected += 1
   }
   return { approved, rejected }
+}
+
+/* ------------------------------------------------------ collector scope -- */
+
+/**
+ * Customers a collector may serve now: those assigned to them, plus any named
+ * in one of their open field assignments. New collections, searches and the
+ * assigned-customer list are limited to this set.
+ */
+export function collectorCustomerIds(data: BankingDataset, collectorId: string): Set<string> {
+  const ids = new Set<string>()
+  for (const c of data.customers) if (c.assignedCollectorId === collectorId) ids.add(c.id)
+  for (const a of data.assignments) {
+    if (a.collectorId === collectorId && (a.status === "assigned" || a.status === "in_progress" || a.status === "submitted")) ids.add(a.customerId)
+  }
+  return ids
+}
+
+/** The collector's own field entries: what they collected or initiated, including linked reversals. */
+export function isCollectorTransaction(tx: Transaction, collectorId: string, userId: string): boolean {
+  return tx.collectorId === collectorId || tx.initiatedBy === userId
+}
+
+/** Collections the collector submitted (reversals excluded), newest first. */
+export function collectorCollections(data: BankingDataset, collectorId: string, userId: string): Transaction[] {
+  return data.transactions
+    .filter((t) => t.type !== "reversal" && isCollectorTransaction(t, collectorId, userId))
+    .sort((a, b) => b.createdAt - a.createdAt)
+}
+
+/** The day a collection belongs to: when it was collected, or submitted for older records. */
+export function collectionDay(tx: Transaction): Timestamp {
+  return startOfDay(tx.collectedAt ?? tx.createdAt)
+}
+
+const LINK_PATTERN = /^\/admin\/([a-z-]+)\?view=([^&]+)$/
+
+/**
+ * Whether a notification may be shown to this collector: it must be addressed
+ * to collectors and either name them personally or point at one of their own
+ * records. Older broadcast notifications about other collectors' work stay hidden.
+ */
+export function collectorSeesNotification(
+  n: AppNotification,
+  userId: string,
+  owned: { assignments: ReadonlySet<string>; transactions: ReadonlySet<string>; batches: ReadonlySet<string> }
+): boolean {
+  if (!isNotificationFor(n, "collector", userId)) return false
+  if (n.recipientId === userId) return true
+  const match = n.link ? LINK_PATTERN.exec(n.link) : null
+  if (!match) return false
+  const id = decodeURIComponent(match[2])
+  if (match[1] === "assignments") return owned.assignments.has(id)
+  if (match[1] === "transactions") return owned.transactions.has(id)
+  if (match[1] === "reconciliation") return owned.batches.has(id)
+  return false
+}
+
+/** The record ids a collector owns, for notification scoping. */
+export function collectorOwnedIds(data: BankingDataset, collectorId: string, userId: string) {
+  return {
+    assignments: new Set(data.assignments.filter((a) => a.collectorId === collectorId).map((a) => a.id)),
+    transactions: new Set(data.transactions.filter((t) => isCollectorTransaction(t, collectorId, userId)).map((t) => t.id)),
+    batches: new Set(data.reconciliations.filter((b) => b.collectorId === collectorId).map((b) => b.id)),
+  }
+}
+
+/**
+ * The read view a collector receives: only their own field work and the
+ * minimum customer, account and loan details needed to perform it. This
+ * mirrors what the backend API must return for the collector role. Account
+ * balances, KYC document references, other staff contact details, review
+ * notes, exceptions and other collectors' records are withheld.
+ */
+export function scopeDatasetForCollector(data: BankingDataset, userId: string): BankingDataset {
+  const self = data.users.find((u) => u.id === userId)
+  const profile = data.collectors.find((c) => c.userId === userId)
+  if (!self || !profile) {
+    return { ...data, users: self ? [self] : [], collectors: [], officers: [], customers: [], accounts: [], loans: [], assignments: [], visits: [], transactions: [], approvals: [], receipts: [], reconciliations: [], exceptions: [], auditEvents: [], notifications: [] }
+  }
+  const collectorId = profile.id
+  const active = collectorCustomerIds(data, collectorId)
+  const assignments = data.assignments.filter((a) => a.collectorId === collectorId).map((a) => ({ ...a, notes: [] }))
+  const transactions = data.transactions.filter((t) => isCollectorTransaction(t, collectorId, userId))
+  const txIds = new Set(transactions.map((t) => t.id))
+  const visits: FieldVisit[] = data.visits.filter((v) => v.collectorId === collectorId)
+  const reconciliations = data.reconciliations.filter((b) => b.collectorId === collectorId)
+  const batchIds = new Set(reconciliations.map((b) => b.id))
+
+  // Customers referenced only by history keep their name, not their contact details.
+  const history = new Set<string>([...transactions.map((t) => t.customerId), ...assignments.map((a) => a.customerId), ...visits.map((v) => v.customerId)])
+  const customers = data.customers
+    .filter((c) => active.has(c.id) || history.has(c.id))
+    .map((c) => (active.has(c.id) ? { ...c, email: null, idDocumentReference: null, userId: null } : { ...c, phone: "", email: null, address: "", idDocumentReference: null, userId: null }))
+  const accountIds = new Set(transactions.map((t) => t.accountId))
+  const accounts = data.accounts.filter((a) => active.has(a.customerId) || accountIds.has(a.id)).map((a) => ({ ...a, openingBalance: 0 }))
+  const loanIds = new Set(transactions.map((t) => t.loanId).filter((id): id is string => id !== null))
+  const loans = data.loans
+    .filter((l) => loanIds.has(l.id) || (active.has(l.customerId) && DISBURSED_STATUSES.includes(l.status)))
+    .map((l) => ({ ...l, reviewNotes: [], decisionReason: null, assignedReviewerId: null }))
+
+  // Other staff appear by display name only.
+  const referenced = new Set<string>()
+  for (const t of transactions) [t.initiatedBy, t.reviewedBy].forEach((id) => id && referenced.add(id))
+  for (const a of assignments) referenced.add(a.createdBy)
+  const approvals = data.approvals.filter((a) => txIds.has(a.itemId) || batchIds.has(a.itemId))
+  for (const a of approvals) referenced.add(a.actorId)
+  for (const b of reconciliations) [b.reviewerId, ...b.notes.map((n) => n.authorId)].forEach((id) => id && referenced.add(id))
+  const users = data.users
+    .filter((u) => u.id === userId || referenced.has(u.id))
+    .map((u) => (u.id === userId ? u : { ...u, username: "", email: "", phone: "", department: "", lastActiveAt: null }))
+
+  const owned = { assignments: new Set(assignments.map((a) => a.id)), transactions: txIds, batches: batchIds }
+  return {
+    ...data,
+    users,
+    collectors: [profile],
+    officers: [],
+    customers,
+    accounts,
+    loans,
+    assignments,
+    visits,
+    transactions,
+    approvals,
+    receipts: data.receipts.filter((r) => txIds.has(r.transactionId)),
+    reconciliations,
+    exceptions: [],
+    auditEvents: data.auditEvents.filter((e) => e.actorId === userId),
+    notifications: data.notifications.filter((n) => collectorSeesNotification(n, userId, owned)),
+  }
 }

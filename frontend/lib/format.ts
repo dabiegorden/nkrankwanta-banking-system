@@ -111,6 +111,22 @@ export function fromDateInputValue(value: string): number {
   return new Date(year, month - 1, day).getTime()
 }
 
+/** Value for an <input type="datetime-local"> in the local calendar, to the minute. */
+export function toDateTimeInputValue(timestamp: number): string {
+  const date = new Date(timestamp)
+  const hours = String(date.getHours()).padStart(2, "0")
+  const minutes = String(date.getMinutes()).padStart(2, "0")
+  return `${toDateInputValue(timestamp)}T${hours}:${minutes}`
+}
+
+/** Parses an <input type="datetime-local"> value as local time; NaN when empty or malformed. */
+export function fromDateTimeInputValue(value: string): number {
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(value)
+  if (!match) return Number.NaN
+  const [, year, month, day, hours, minutes] = match.map(Number)
+  return new Date(year, month - 1, day, hours, minutes).getTime()
+}
+
 /** Initials for avatars, e.g. "Kofi Mensah" → "KM". */
 export function initials(name: string): string {
   return name

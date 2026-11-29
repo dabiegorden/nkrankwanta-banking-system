@@ -10,6 +10,7 @@ import { TRANSACTION_TYPE } from "@/lib/banking-labels"
 import { collectorName, customerName } from "@/lib/banking-selectors"
 import { formatGhs } from "@/lib/format"
 import { matchesQuery } from "@/lib/utils"
+import { useAuthStore } from "@/src/stores/authStore"
 import { useBankingData } from "@/src/stores/bankingStore"
 
 type Result = { entity: SearchEntity; id: string; title: string; subtitle: string }
@@ -32,6 +33,7 @@ export function GlobalSearch({ portal }: { portal: PortalConfig }) {
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState("")
   const data = useBankingData()
+  const userId = useAuthStore((s) => s.user?.id ?? "")
   const navigate = useNavigate()
 
   useEffect(() => {
@@ -50,7 +52,7 @@ export function GlobalSearch({ portal }: { portal: PortalConfig }) {
     const map = new Map<SearchEntity, Result[]>()
     if (q.length < 2) return map
     const add = (entity: SearchEntity, result: Omit<Result, "entity">) => {
-      if (!portal.recordRoutes[entity]) return
+      if (!portal.recordRoutes[entity] || portal.isSearchable?.(entity, result.id, data, userId) === false) return
       const list = map.get(entity) ?? []
       if (list.length < LIMIT) list.push({ entity, ...result })
       map.set(entity, list)
@@ -86,7 +88,7 @@ export function GlobalSearch({ portal }: { portal: PortalConfig }) {
       if (matchesQuery(q, u.id, u.displayName, u.username, u.email)) add("user", { id: u.id, title: u.displayName, subtitle: `@${u.username} · ${u.email}` })
     }
     return map
-  }, [data, query, portal.recordRoutes])
+  }, [data, query, portal, userId])
 
   function select(result: Result) {
     setOpen(false)

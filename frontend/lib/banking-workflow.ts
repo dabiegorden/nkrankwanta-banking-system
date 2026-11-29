@@ -6,15 +6,33 @@
  * server-side; in the browser they exist for demonstration only.
  */
 import {
+  DAY_MS,
   DISBURSED_STATUSES,
+  effectiveAssignmentStatus,
   EXPECTED_DIRECTION,
   isLoanSettlement,
+  maskAccountNumber,
   MAX_POSTING,
   postsToAccount,
+  startOfDay,
 } from "@/lib/banking-rules"
-import { accountBalance, batchTotals, getIndex, loanPosition, userName } from "@/lib/banking-selectors"
-import { formatGhs } from "@/lib/format"
-import type { BankingDataset, ExceptionCase, Loan, ReconciliationBatch, Transaction } from "@/src/types/banking.types"
+import { accountBalance, batchTotals, collectionDay, collectorCustomerIds, getIndex, isCollectorTransaction, loanPosition, userName } from "@/lib/banking-selectors"
+import { formatDate, formatGhs } from "@/lib/format"
+import type {
+  AssignmentPurpose,
+  BankingDataset,
+  CollectionInput,
+  CollectionMethod,
+  CollectorTransactionType,
+  EvidenceStatus,
+  ExceptionCase,
+  FieldAssignment,
+  Loan,
+  ReconciliationBatch,
+  Transaction,
+  VisitInput,
+  VisitOutcome,
+} from "@/src/types/banking.types"
 
 export type CheckStatus = "pass" | "fail" | "warn"
 
@@ -93,6 +111,7 @@ export function transactionPostingChecks(data: BankingDataset, tx: Transaction, 
   if (tx.assignmentId && !index.assignmentsById.has(tx.assignmentId)) missing.push(`field assignment ${tx.assignmentId}`)
   if (tx.batchId && !index.batchesById.has(tx.batchId)) missing.push(`batch ${tx.batchId}`)
   if (tx.reversalOf && !index.txById.has(tx.reversalOf)) missing.push(`original transaction ${tx.reversalOf}`)
+  if (tx.correctionOf && index.txById.get(tx.correctionOf)?.status !== "rejected") missing.push(`rejected original ${tx.correctionOf}`)
   checks.push(
     missing.length
       ? fail("links", "Linked records", `Missing or inconsistent: ${missing.join(", ")}.`)
@@ -357,4 +376,194 @@ export function exceptionResolutionBlocker(data: BankingDataset, e: ExceptionCas
     if (loan?.status === "pending_review") return `Loan ${loan.id} still awaits a review decision.`
   }
   return null
+}
+
+/* ---------------------------------------------------- field collections -- */
+
+export const COLLECTOR_TRANSACTION_TYPES: readonly CollectorTransactionType[] = ["field_collection", "deposit", "loan_repayment"]
+export const COLLECTION_METHODS: readonly CollectionMethod[] = ["cash", "mobile_money"]
+export const VISIT_OUTCOMES: readonly Exclude<VisitOutcome, "collection_received">[] = ["customer_visited", "customer_unavailable", "follow_up_required", "no_collection", "unable_to_complete"]
+export const EVIDENCE_STATUSES: readonly EvidenceStatus[] = ["none", "notes_only", "reference_recorded"]
+
+/** Collections older than this must be recorded at the branch instead. */
+export const MAX_COLLECTION_AGE_DAYS = 14
+/** Small allowance for device clocks running slightly ahead. */
+const CLOCK_TOLERANCE_MS = 5 * 60_000
+const SUBMISSION_ID = /^[A-Za-z0-9-]{8,64}$/
+
+/** Which collection types each visit purpose accepts. Follow-up visits take no money. */
+export const PURPOSE_COLLECTION_TYPES: Record<AssignmentPurpose, readonly CollectorTransactionType[]> = {
+  deposit_collection: ["field_collection", "deposit"],
+  loan_repayment: ["loan_repayment"],
+  kyc_follow_up: [],
+  account_follow_up: [],
+}
+
+export interface FieldValidation {
+  /** Field-level problems the collector can fix in the form. */
+  fields: Record<string, string>
+  /** Set when the record is outside the collector's authorized scope; refused and audited. */
+  scope: string | null
+}
+
+const isLoanOpen = (loan: Loan) => DISBURSED_STATUSES.includes(loan.status) && loan.status !== "completed"
+
+/** Why a field assignment cannot be started or worked on today, or null when it can. */
+export function assignmentWorkBlocker(assignment: FieldAssignment, now: number): string | null {
+  const status = effectiveAssignmentStatus(assignment, now)
+  if (status !== "assigned" && status !== "in_progress" && status !== "overdue") return `This visit is ${status.replace("_", " ")} and cannot be worked on.`
+  if (startOfDay(assignment.scheduledFor) > startOfDay(now)) return `This visit is scheduled for ${formatDate(assignment.scheduledFor)}. It can be started on that day.`
+  return null
+}
+
+function validateFieldTime(fields: Record<string, string>, key: string, value: number, now: number, label: string) {
+  if (!Number.isFinite(value)) fields[key] = `Enter the ${label}.`
+  else if (value > now + CLOCK_TOLERANCE_MS) fields[key] = `The ${label} cannot be in the future.`
+  else if (value < startOfDay(now) - MAX_COLLECTION_AGE_DAYS * DAY_MS) fields[key] = `Records older than ${MAX_COLLECTION_AGE_DAYS} days must be entered at the branch.`
+}
+
+/** Shared customer and assignment checks for visits and collections. */
+function validateFieldScope(
+  data: BankingDataset,
+  collectorId: string,
+  customerId: string,
+  assignmentId: string | null,
+  fields: Record<string, string>
+): { scope: string | null; assignment: FieldAssignment | undefined } {
+  const index = getIndex(data)
+  const customer = index.customersById.get(customerId)
+  if (!customer || !collectorCustomerIds(data, collectorId).has(customer.id)) {
+    return { scope: "This customer is not assigned to you, so no record can be made for them.", assignment: undefined }
+  }
+  if (customer.status === "suspended") fields.customerId = "This customer is suspended. No field records can be made."
+  if (!assignmentId) return { scope: null, assignment: undefined }
+  const assignment = index.assignmentsById.get(assignmentId)
+  if (!assignment) {
+    fields.assignmentId = "Select one of your field assignments."
+    return { scope: null, assignment: undefined }
+  }
+  if (assignment.collectorId !== collectorId) return { scope: "This field assignment belongs to another collector.", assignment: undefined }
+  if (assignment.customerId !== customerId) fields.assignmentId = "This assignment is for a different customer."
+  return { scope: null, assignment }
+}
+
+/**
+ * Validates a collection before submission — in the form, the offline queue
+ * and the service alike. `correctionOf` keeps a corrected resubmission linked
+ * to the visit of its rejected original.
+ */
+export function validateCollection(data: BankingDataset, collectorId: string, input: CollectionInput, now: number, correctionOf?: Transaction): FieldValidation {
+  const fields: Record<string, string> = {}
+  const index = getIndex(data)
+  const { scope, assignment } = validateFieldScope(data, collectorId, input.customerId, input.assignmentId, fields)
+  if (scope) return { fields, scope }
+
+  if (!COLLECTOR_TRANSACTION_TYPES.includes(input.type)) fields.type = "Select a permitted collection type."
+  if (assignment && !fields.assignmentId) {
+    if (correctionOf) {
+      if (correctionOf.assignmentId !== assignment.id) fields.assignmentId = "A correction stays linked to the original visit."
+    } else {
+      const blocker = assignmentWorkBlocker(assignment, now)
+      const accepted = PURPOSE_COLLECTION_TYPES[assignment.purpose]
+      if (blocker) fields.assignmentId = blocker
+      else if (!accepted.length) fields.assignmentId = "Follow-up visits do not take collections. Record the visit outcome instead."
+      else if (!accepted.includes(input.type)) fields.type = `This visit is for a ${assignment.purpose === "loan_repayment" ? "loan repayment" : "deposit collection"}; choose the matching collection type.`
+    }
+  }
+  const account = index.accountsById.get(input.accountId)
+  if (!account || account.customerId !== input.customerId) fields.accountId = "Select one of this customer's accounts."
+  else if (account.status !== "active") fields.accountId = `Collections can only be recorded on active accounts; this account is ${account.status}.`
+
+  if (input.type === "loan_repayment") {
+    const loan = input.loanId ? index.loansById.get(input.loanId) : undefined
+    if (!loan || loan.customerId !== input.customerId) fields.loanId = "Select the customer's loan being repaid."
+    else if (!isLoanOpen(loan)) fields.loanId = `Loan ${loan.id} is ${loan.status.replace("_", " ")}; only disbursed, unpaid loans accept repayments.`
+    else if (account && loan.accountId !== account.id) {
+      const repayment = index.accountsById.get(loan.accountId)
+      fields.accountId = `Repayments for ${loan.id} are recorded against its repayment account ${maskAccountNumber(repayment?.accountNumber ?? loan.accountId)}.`
+    }
+  } else if (input.loanId !== null) fields.loanId = "Only loan repayments reference a loan."
+
+  if (!Number.isInteger(input.amount) || input.amount <= 0) fields.amount = "Enter an amount greater than GHS 0.00."
+  else if (input.amount > MAX_POSTING) fields.amount = `The amount cannot exceed the ${formatGhs(MAX_POSTING)} demo limit.`
+  validateFieldTime(fields, "collectedAt", input.collectedAt, now, "collection date")
+  if (!COLLECTION_METHODS.includes(input.method)) fields.method = "Select how the money was received."
+  if (input.notes.trim().length > 500) fields.notes = "Keep notes under 500 characters."
+  if (typeof input.clientSubmissionId !== "string" || !SUBMISSION_ID.test(input.clientSubmissionId)) fields.clientSubmissionId = "The submission identifier is missing. Start the collection again."
+  return { fields, scope: null }
+}
+
+/** Validates a field visit that records no money (collections record their own visit). */
+export function validateVisit(data: BankingDataset, collectorId: string, input: VisitInput, now: number): FieldValidation {
+  const fields: Record<string, string> = {}
+  const { scope, assignment } = validateFieldScope(data, collectorId, input.customerId, input.assignmentId, fields)
+  if (scope) return { fields, scope }
+  if (assignment && !fields.assignmentId) {
+    const blocker = assignmentWorkBlocker(assignment, now)
+    if (blocker) fields.assignmentId = blocker
+  }
+  const purpose = assignment?.purpose ?? input.purpose
+  if (!(purpose in PURPOSE_COLLECTION_TYPES)) fields.purpose = "Select the visit purpose."
+  if (!VISIT_OUTCOMES.includes(input.outcome)) fields.outcome = "Select the visit outcome."
+  else if (input.outcome === "customer_visited" && PURPOSE_COLLECTION_TYPES[purpose]?.length) {
+    fields.outcome = "Collection visits end with a submitted collection or “No collection received”."
+  }
+  validateFieldTime(fields, "visitedAt", input.visitedAt, now, "visit time")
+  const notes = input.notes.trim()
+  if (notes.length > 500) fields.notes = "Keep notes under 500 characters."
+  else if (input.outcome !== "customer_visited" && notes.length < 5) fields.notes = "Describe what happened (at least 5 characters)."
+  if (input.outcome === "follow_up_required" && input.followUpOn === null) fields.followUpOn = "Choose a follow-up date."
+  if (input.followUpOn !== null) {
+    if (!Number.isFinite(input.followUpOn) || input.followUpOn < startOfDay(now)) fields.followUpOn = "Choose today or a later date."
+    else if (input.followUpOn > startOfDay(now) + 60 * DAY_MS) fields.followUpOn = "Choose a date within the next 60 days."
+  }
+  if (!EVIDENCE_STATUSES.includes(input.evidence)) fields.evidence = "Select the evidence status."
+  else if (input.evidence === "reference_recorded" && input.evidenceNote.trim().length < 3) fields.evidenceNote = "Enter the fictional reference (at least 3 characters)."
+  if (input.evidenceNote.trim().length > 200) fields.evidenceNote = "Keep the evidence note under 200 characters."
+  if (input.location) {
+    if (input.location.source !== "user_provided" && input.location.source !== "simulated") fields.location = "Select where the location came from."
+    else if (input.location.description.trim().length < 3 || input.location.description.trim().length > 120) fields.location = "Describe the location in 3–120 characters, or leave it out."
+  }
+  if (typeof input.clientSubmissionId !== "string" || !SUBMISSION_ID.test(input.clientSubmissionId)) fields.clientSubmissionId = "The submission identifier is missing. Start again."
+  return { fields, scope: null }
+}
+
+/**
+ * Why the signed-in collector cannot submit a correction for a transaction,
+ * or null when they can: it must be their own rejected submission, the
+ * reviewer must have requested a correction, and only one correction may exist.
+ */
+export function correctionBlocker(data: BankingDataset, tx: Transaction, userId: string): string | null {
+  if (tx.initiatedBy !== userId) return "Only the collector who submitted this entry can correct it."
+  if (!COLLECTOR_TRANSACTION_TYPES.includes(tx.type as CollectorTransactionType)) return "This type of entry cannot be corrected from the field."
+  if (tx.status !== "rejected") return "Only rejected submissions can be corrected."
+  if (!(getIndex(data).approvalsByItem.get(tx.id) ?? []).some((a) => a.action === "correction_requested")) {
+    return "The reviewer rejected this entry without requesting a correction. Contact your supervisor."
+  }
+  const existing = correctionFor(data, tx.id)
+  if (existing) return `A corrected submission (${existing.id}) already exists for this entry.`
+  return null
+}
+
+/** The corrected resubmission that replaced a rejected entry, if any. */
+export function correctionFor(data: BankingDataset, txId: string): Transaction | undefined {
+  return data.transactions.find((t) => t.correctionOf === txId)
+}
+
+/**
+ * The collector's field entries for one business day that can still be
+ * declared: their own collections not yet counted in any reconciliation batch.
+ */
+export function declarableCollections(data: BankingDataset, collectorId: string, userId: string, businessDate: number): Transaction[] {
+  const batched = new Set(data.reconciliations.flatMap((b) => b.transactionIds))
+  const day = startOfDay(businessDate)
+  return data.transactions.filter(
+    (t) =>
+      COLLECTOR_TRANSACTION_TYPES.includes(t.type as CollectorTransactionType) &&
+      t.channel === "field" &&
+      isCollectorTransaction(t, collectorId, userId) &&
+      t.batchId === null &&
+      !batched.has(t.id) &&
+      collectionDay(t) === day
+  )
 }

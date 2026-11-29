@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react"
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Label, Line, Pie, PieChart, XAxis, YAxis } from "recharts"
 
-import { ChartDataTable } from "@/components/admin/DashboardCharts"
+import { ChartDataTable } from "@/components/dashboard/DashboardCharts"
 import { ChartContainer, ChartLegend, ChartLegendContent, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@/components/ui/chart"
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { LOAN_STATUS } from "@/lib/banking-labels"

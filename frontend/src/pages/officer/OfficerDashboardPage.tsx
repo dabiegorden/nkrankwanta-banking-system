@@ -25,8 +25,8 @@ import {
 } from "lucide-react"
 import { Link } from "react-router"
 
-import { CollectorPerformanceChart } from "@/components/admin/DashboardCharts"
-import { WelcomeBanner } from "@/components/admin/WelcomeBanner"
+import { CollectorPerformanceChart } from "@/components/dashboard/DashboardCharts"
+import { WelcomeBanner } from "@/components/dashboard/WelcomeBanner"
 import { PageHeader } from "@/components/dashboard/PageHeader"
 import { usePortal } from "@/components/dashboard/portal"
 import { MiniStat } from "@/components/dashboard/RecordList"

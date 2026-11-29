@@ -10,6 +10,8 @@ export type NavItem = {
   to: string
   icon: LucideIcon
   badge?: (data: BankingDataset, now: number, userId: string) => number | null
+  /** A count kept outside the banking records, such as this device's offline queue. */
+  liveBadge?: { subscribe: (onChange: () => void) => () => void; getCount: (userId: string) => number }
   badgeLabel?: string
 }
 
@@ -42,6 +44,8 @@ export type PortalConfig = {
   recordRoutes: Partial<Record<RecordEntity, string>>
   /** Placeholder for the header search box. */
   searchPlaceholder: string
+  /** Narrows global search beyond the loaded records, e.g. to customers a collector currently serves. */
+  isSearchable?: (entity: SearchEntity, id: string, data: BankingDataset, userId: string) => boolean
   /**
    * Maps a notification's canonical record path to this portal's page, or
    * null when the role has no page for that record.
@@ -53,12 +57,19 @@ export function isNavActive(pathname: string, to: string) {
   return pathname === to || pathname.startsWith(`${to}/`)
 }
 
-/** The nav item for the current path, used for breadcrumbs and titles. */
+/**
+ * The nav item for the current path, used for highlighting, breadcrumbs and
+ * titles. The most specific match wins, so "/collections/new" does not also
+ * highlight "/collections".
+ */
 export function findNavItem(portal: PortalConfig, pathname: string): { group: NavGroup; item: NavItem } | null {
+  let best: { group: NavGroup; item: NavItem } | null = null
   for (const group of portal.nav) {
-    for (const item of group.items) if (isNavActive(pathname, item.to)) return { group, item }
+    for (const item of group.items) {
+      if (isNavActive(pathname, item.to) && (!best || item.to.length > best.item.to.length)) best = { group, item }
+    }
   }
-  return null
+  return best
 }
 
 /**

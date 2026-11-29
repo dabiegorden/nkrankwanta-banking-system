@@ -31,9 +31,10 @@ export function DashboardLayout({ portal }: { portal: PortalConfig }) {
   const staffStatus = useBankingStore((state) => state.data?.users.find((u) => u.id === userId)?.status)
   const navigation = useNavigation()
 
+  // Records are scoped to the signed-in user, so a different user always loads their own snapshot.
   useEffect(() => {
     void load()
-  }, [load])
+  }, [load, userId])
 
   if (status !== "ready" || !settings) {
     return <LoadingOrError error={status === "error" ? error : null} onRetry={() => void load({ force: true })} />

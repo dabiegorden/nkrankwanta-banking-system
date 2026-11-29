@@ -179,6 +179,46 @@ export interface FieldAssignment {
   notes: Note[]
 }
 
+/** Outcome of a collector's field visit. A visit may end without any money changing hands. */
+export type VisitOutcome =
+  | "customer_visited"
+  | "collection_received"
+  | "customer_unavailable"
+  | "follow_up_required"
+  | "no_collection"
+  | "unable_to_complete"
+
+/** What supporting documentation the collector recorded. Never a photograph, signature or real document. */
+export type EvidenceStatus = "none" | "notes_only" | "reference_recorded"
+
+/** Optional, self-described location. Never GPS tracking; always labelled with its source. */
+export interface VisitLocation {
+  source: "user_provided" | "simulated"
+  description: string
+}
+
+export interface FieldVisit {
+  id: string
+  collectorId: string
+  customerId: string
+  assignmentId: string | null
+  purpose: AssignmentPurpose
+  outcome: VisitOutcome
+  /** When the visit happened (may be earlier than recording, e.g. offline). */
+  visitedAt: Timestamp
+  recordedAt: Timestamp
+  recordedBy: string
+  /** The collection submitted during this visit, if any. */
+  transactionId: string | null
+  notes: string
+  followUpOn: Timestamp | null
+  evidence: EvidenceStatus
+  /** Fictional reference or description of the evidence; demonstration only. */
+  evidenceNote: string
+  location: VisitLocation | null
+  clientSubmissionId: string | null
+}
+
 /* ----------------------------------------------------------- transactions -- */
 
 export type TransactionType =
@@ -193,6 +233,12 @@ export type TransactionType =
 export type TransactionStatus = "pending_verification" | "approved" | "rejected" | "reversed"
 
 export type Direction = "credit" | "debit"
+
+/** How a field collection was received. Recorded for reference only; no payment is processed. */
+export type CollectionMethod = "cash" | "mobile_money"
+
+/** The only transaction types a collector may submit. Withdrawals, adjustments and disbursements are privileged. */
+export type CollectorTransactionType = Extract<TransactionType, "field_collection" | "deposit" | "loan_repayment">
 
 export interface Transaction {
   id: string
@@ -219,6 +265,17 @@ export interface Transaction {
   /** For a reversed original: the compensating reversal transaction. */
   reversedBy: string | null
   notes: string
+  /** When the money was collected in the field; the submission time is `createdAt`. Null for non-field records. */
+  collectedAt: Timestamp | null
+  collectionMethod: CollectionMethod | null
+  /**
+   * Idempotency key chosen by the submitting device. Retries and offline
+   * synchronization with the same key return the original record instead of
+   * creating another one.
+   */
+  clientSubmissionId: string | null
+  /** For a corrected resubmission: the rejected original it replaces. The original is never changed. */
+  correctionOf: string | null
 }
 
 export type ApprovalItemType = "transaction" | "loan" | "reconciliation"
@@ -397,6 +454,7 @@ export interface BankingDataset {
   accounts: BankAccount[]
   loans: Loan[]
   assignments: FieldAssignment[]
+  visits: FieldVisit[]
   transactions: Transaction[]
   approvals: ApprovalRecord[]
   receipts: Receipt[]
@@ -490,6 +548,61 @@ export interface AssignmentInput {
 
 export type ProfileInput = Pick<StaffUser, "displayName" | "phone">
 
+/** A collection entered by a collector. Amounts are integer pesewas. */
+export interface CollectionInput {
+  /** Idempotency key generated once per collection on the device. */
+  clientSubmissionId: string
+  customerId: string
+  accountId: string
+  /** Required for loan repayments, null otherwise. */
+  loanId: string | null
+  assignmentId: string | null
+  type: CollectorTransactionType
+  amount: Pesewas
+  collectedAt: Timestamp
+  method: CollectionMethod
+  notes: string
+  /** Set when the record was saved in the offline queue first; the time it was queued. */
+  queuedAt?: Timestamp | null
+}
+
+export interface CollectionSubmission {
+  transaction: Transaction
+  visit: FieldVisit | null
+  /** True when the idempotency key matched an earlier submission and nothing new was created. */
+  duplicate: boolean
+}
+
+/** A field visit without a collection. Visits with money go through `submitCollection`. */
+export interface VisitInput {
+  clientSubmissionId: string
+  assignmentId: string | null
+  customerId: string
+  /** Ignored when an assignment is given: the visit takes the assignment's purpose. */
+  purpose: AssignmentPurpose
+  outcome: Exclude<VisitOutcome, "collection_received">
+  visitedAt: Timestamp
+  notes: string
+  followUpOn: Timestamp | null
+  evidence: EvidenceStatus
+  evidenceNote: string
+  location: VisitLocation | null
+  queuedAt?: Timestamp | null
+}
+
+export interface VisitSubmission {
+  visit: FieldVisit
+  duplicate: boolean
+}
+
+/** A collector's daily hand-over declaration for independent reconciliation. */
+export interface DeclarationInput {
+  businessDate: Timestamp
+  declaredTotal: Pesewas
+  transactionIds: string[]
+  note: string
+}
+
 /** Exception categories an officer can choose when escalating a pending item. */
 export type EscalationCategory = Extract<ExceptionType, "duplicate_suspected" | "missing_data" | "validation_failure" | "overdue_approval">
 
@@ -552,6 +665,15 @@ export interface BankingService {
   markBatchMatched(batchId: string, note: string): Promise<BankingResult<ReconciliationBatch>>
   flagBatchDiscrepancy(batchId: string, reason: string): Promise<BankingResult<ReconciliationBatch>>
   resolveBatchDiscrepancy(batchId: string, findings: string): Promise<BankingResult<ReconciliationBatch>>
+
+  /* Field operations (collectors). Scope is always the signed-in collector's own work. */
+  startFieldVisit(assignmentId: string): Promise<BankingResult<FieldAssignment>>
+  recordFieldVisit(input: VisitInput): Promise<BankingResult<VisitSubmission>>
+  /** Submits a collection for independent verification. It never changes a balance by itself. */
+  submitCollection(input: CollectionInput): Promise<BankingResult<CollectionSubmission>>
+  /** A linked, new submission replacing a rejected one whose reviewer requested a correction. */
+  submitCorrectedCollection(originalId: string, input: CollectionInput): Promise<BankingResult<CollectionSubmission>>
+  submitCollectionDeclaration(input: DeclarationInput): Promise<BankingResult<ReconciliationBatch>>
 
   addAssignmentNote(id: string, text: string): Promise<BankingResult<FieldAssignment>>
   escalateAssignment(id: string, reason: string): Promise<BankingResult<ExceptionCase>>

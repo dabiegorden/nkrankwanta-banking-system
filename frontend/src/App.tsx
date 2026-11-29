@@ -109,8 +109,36 @@ const router = createBrowserRouter([
         ],
       },
 
-      // Temporary destinations for roles whose dashboards arrive in Phases 5–6.
-      ...USER_ROLES.filter((role) => role !== "administrator" && role !== "bank_officer").map((role) => ({
+      // Collector portal (Phase 5): the same shared layout, thirteen mobile-first field pages.
+      {
+        element: <ProtectedRoute allowedRoles={["collector"]} />,
+        children: [
+          {
+            path: "/collector",
+            lazy: { Component: async () => (await import("./pages/collector/CollectorPortal")).CollectorPortal },
+            children: [
+              { index: true, element: <Navigate to="/collector/dashboard" replace /> },
+              { path: "dashboard", lazy: { Component: async () => (await import("./pages/collector/CollectorDashboardPage")).CollectorDashboardPage } },
+              { path: "assignments", lazy: { Component: async () => (await import("./pages/collector/MyAssignmentsPage")).MyAssignmentsPage } },
+              { path: "customers", lazy: { Component: async () => (await import("./pages/collector/AssignedCustomersPage")).AssignedCustomersPage } },
+              { path: "customer-search", lazy: { Component: async () => (await import("./pages/collector/CustomerSearchPage")).CustomerSearchPage } },
+              { path: "visits", lazy: { Component: async () => (await import("./pages/collector/FieldVisitsPage")).FieldVisitsPage } },
+              { path: "collections/new", lazy: { Component: async () => (await import("./pages/collector/NewCollectionPage")).NewCollectionPage } },
+              { path: "collections", lazy: { Component: async () => (await import("./pages/collector/CollectionHistoryPage")).CollectionHistoryPage } },
+              { path: "transactions", lazy: { Component: async () => (await import("./pages/collector/TransactionStatusPage")).TransactionStatusPage } },
+              { path: "receipts", lazy: { Component: async () => (await import("./pages/collector/CollectorReceiptsPage")).CollectorReceiptsPage } },
+              { path: "daily-summary", lazy: { Component: async () => (await import("./pages/collector/DailySummaryPage")).DailySummaryPage } },
+              { path: "sync", lazy: { Component: async () => (await import("./pages/collector/SyncPage")).SyncPage } },
+              { path: "notifications", lazy: { Component: async () => (await import("./pages/collector/CollectorNotificationsPage")).CollectorNotificationsPage } },
+              { path: "profile", lazy: { Component: async () => (await import("./pages/collector/CollectorProfilePage")).CollectorProfilePage } },
+              { path: "*", lazy: { Component: async () => (await import("./pages/NotFoundPage")).NotFoundPage } },
+            ],
+          },
+        ],
+      },
+
+      // Temporary destination for the Customer role, whose dashboard arrives in Phase 6.
+      ...USER_ROLES.filter((role) => role === "customer").map((role) => ({
         element: <ProtectedRoute allowedRoles={[role]} />,
         children: [
           {
