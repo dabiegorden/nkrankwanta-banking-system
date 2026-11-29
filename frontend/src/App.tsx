@@ -1,18 +1,9 @@
-import { createBrowserRouter, Outlet, ScrollRestoration } from "react-router"
+import { createBrowserRouter, Navigate, Outlet, ScrollRestoration } from "react-router"
 import { RouterProvider } from "react-router/dom"
 
 import { ProtectedRoute, PublicOnlyRoute } from "@/components/auth/ProtectedRoute"
+import { Spinner } from "@/components/ui/spinner"
 import { ROLE_CONFIG, USER_ROLES } from "@/lib/roles"
-import { AccessDeniedPage } from "./pages/auth/AccessDeniedPage"
-import { ForgotPasswordPage } from "./pages/auth/ForgotPasswordPage"
-import { LoginPage } from "./pages/auth/LoginPage"
-import { ResetPasswordPage } from "./pages/auth/ResetPasswordPage"
-import { ResetSuccessPage } from "./pages/auth/ResetSuccessPage"
-import { SessionExpiredPage } from "./pages/auth/SessionExpiredPage"
-import { VerifyCodePage } from "./pages/auth/VerifyCodePage"
-import { LandingPage } from "./pages/LandingPage"
-import { NotFoundPage } from "./pages/NotFoundPage"
-import { RolePortalPage } from "./pages/RolePortalPage"
 
 function RootLayout() {
   return (
@@ -23,29 +14,89 @@ function RootLayout() {
   )
 }
 
+function RouteFallback() {
+  return (
+    <div role="status" className="flex min-h-svh items-center justify-center bg-background text-muted-foreground">
+      <Spinner aria-hidden="true" className="size-6 text-primary" />
+      <span className="sr-only">Loading…</span>
+    </div>
+  )
+}
+
+/*
+ * Every page is code-split so public visitors never download dashboard
+ * charts, tables or the demo dataset.
+ */
 const router = createBrowserRouter([
   {
     element: <RootLayout />,
+    hydrateFallbackElement: <RouteFallback />,
     children: [
-      { path: "/", element: <LandingPage /> },
+      { path: "/", lazy: { Component: async () => (await import("./pages/LandingPage")).LandingPage } },
       {
         element: <PublicOnlyRoute />,
         children: [
-          { path: "/login", element: <LoginPage /> },
-          { path: "/forgot-password", element: <ForgotPasswordPage /> },
-          { path: "/verify-code", element: <VerifyCodePage /> },
-          { path: "/reset-password", element: <ResetPasswordPage /> },
-          { path: "/reset-success", element: <ResetSuccessPage /> },
+          { path: "/login", lazy: { Component: async () => (await import("./pages/auth/LoginPage")).LoginPage } },
+          { path: "/forgot-password", lazy: { Component: async () => (await import("./pages/auth/ForgotPasswordPage")).ForgotPasswordPage } },
+          { path: "/verify-code", lazy: { Component: async () => (await import("./pages/auth/VerifyCodePage")).VerifyCodePage } },
+          { path: "/reset-password", lazy: { Component: async () => (await import("./pages/auth/ResetPasswordPage")).ResetPasswordPage } },
+          { path: "/reset-success", lazy: { Component: async () => (await import("./pages/auth/ResetSuccessPage")).ResetSuccessPage } },
         ],
       },
-      { path: "/access-denied", element: <AccessDeniedPage /> },
-      { path: "/session-expired", element: <SessionExpiredPage /> },
-      // One guarded branch per role; Phase 3+ dashboards nest beneath these.
-      ...USER_ROLES.map((role) => ({
+      { path: "/access-denied", lazy: { Component: async () => (await import("./pages/auth/AccessDeniedPage")).AccessDeniedPage } },
+      { path: "/session-expired", lazy: { Component: async () => (await import("./pages/auth/SessionExpiredPage")).SessionExpiredPage } },
+
+      // Administrator portal (Phase 3): one shared layout, eighteen pages.
+      {
+        element: <ProtectedRoute allowedRoles={["administrator"]} />,
+        children: [
+          {
+            path: "/admin",
+            lazy: { Component: async () => (await import("./pages/admin/AdminPortal")).AdminPortal },
+            children: [
+              { index: true, element: <Navigate to="/admin/dashboard" replace /> },
+              { path: "dashboard", lazy: { Component: async () => (await import("./pages/admin/AdminDashboardPage")).AdminDashboardPage } },
+              { path: "users", lazy: { Component: async () => (await import("./pages/admin/UsersPage")).UsersPage } },
+              { path: "roles", lazy: { Component: async () => (await import("./pages/admin/RolesPage")).RolesPage } },
+              { path: "collectors", lazy: { Component: async () => (await import("./pages/admin/CollectorsPage")).CollectorsPage } },
+              { path: "officers", lazy: { Component: async () => (await import("./pages/admin/OfficersPage")).OfficersPage } },
+              { path: "customers", lazy: { Component: async () => (await import("./pages/admin/CustomersPage")).CustomersPage } },
+              { path: "accounts", lazy: { Component: async () => (await import("./pages/admin/AccountsPage")).AccountsPage } },
+              { path: "loans", lazy: { Component: async () => (await import("./pages/admin/LoansPage")).LoansPage } },
+              { path: "assignments", lazy: { Component: async () => (await import("./pages/admin/AssignmentsPage")).AssignmentsPage } },
+              { path: "transactions", lazy: { Component: async () => (await import("./pages/admin/TransactionsPage")).TransactionsPage } },
+              { path: "approvals", lazy: { Component: async () => (await import("./pages/admin/ApprovalsPage")).ApprovalsPage } },
+              { path: "reconciliation", lazy: { Component: async () => (await import("./pages/admin/ReconciliationPage")).ReconciliationPage } },
+              { path: "exceptions", lazy: { Component: async () => (await import("./pages/admin/ExceptionsPage")).ExceptionsPage } },
+              { path: "reports", lazy: { Component: async () => (await import("./pages/admin/ReportsPage")).ReportsPage } },
+              { path: "audit-logs", lazy: { Component: async () => (await import("./pages/admin/AuditLogsPage")).AuditLogsPage } },
+              { path: "notifications", lazy: { Component: async () => (await import("./pages/admin/NotificationsPage")).NotificationsPage } },
+              { path: "settings", lazy: { Component: async () => (await import("./pages/admin/SettingsPage")).SettingsPage } },
+              { path: "profile", lazy: { Component: async () => (await import("./pages/admin/ProfilePage")).ProfilePage } },
+              { path: "*", lazy: { Component: async () => (await import("./pages/NotFoundPage")).NotFoundPage } },
+            ],
+          },
+        ],
+      },
+
+      // Temporary destinations for roles whose dashboards arrive in Phases 4–6.
+      ...USER_ROLES.filter((role) => role !== "administrator").map((role) => ({
         element: <ProtectedRoute allowedRoles={[role]} />,
-        children: [{ path: ROLE_CONFIG[role].homePath, element: <RolePortalPage role={role} /> }],
+        children: [
+          {
+            path: ROLE_CONFIG[role].homePath,
+            lazy: {
+              Component: async () => {
+                const { RolePortalPage } = await import("./pages/RolePortalPage")
+                return function TemporaryPortal() {
+                  return <RolePortalPage role={role} />
+                }
+              },
+            },
+          },
+        ],
       })),
-      { path: "*", element: <NotFoundPage /> },
+      { path: "*", lazy: { Component: async () => (await import("./pages/NotFoundPage")).NotFoundPage } },
     ],
   },
 ])

@@ -19,4 +19,38 @@ export default defineConfig([
       globals: globals.browser,
     },
   },
+  {
+    // Generated shadcn/ui primitives co-export variant helpers and hooks with
+    // their components by design. Allow exactly those names; every other
+    // non-component export in these files is still reported.
+    files: ['components/ui/**/*.tsx'],
+    rules: {
+      'react-refresh/only-export-components': [
+        'error',
+        {
+          allowConstantExport: true,
+          allowExportNames: [
+            'badgeVariants',
+            'buttonGroupVariants',
+            'buttonVariants',
+            'createToastManager',
+            'DirectionProvider',
+            'markerVariants',
+            'navigationMenuTriggerStyle',
+            'tabsListVariants',
+            'toast',
+            'toggleVariants',
+            'useCarousel',
+            'useComboboxAnchor',
+            'useDirection',
+            'useMessageScroller',
+            'useMessageScrollerScrollable',
+            'useMessageScrollerVisibility',
+            'useSidebar',
+            'useToastManager',
+          ],
+        },
+      ],
+    },
+  },
 ])

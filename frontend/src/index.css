@@ -127,12 +127,13 @@
     --destructive: #ef4444;
     --info: #60a5fa;
 
-    /* Charts (future dashboards) */
-    --chart-1: #ff8050;
+    /* Charts: categorical order validated for dark-surface lightness, chroma and
+       colour-vision separation. Assign in this fixed order; never cycle. */
+    --chart-1: #f0703f;
     --chart-2: #8064ff;
-    --chart-3: #34d399;
-    --chart-4: #60a5fa;
-    --chart-5: #fbbf24;
+    --chart-3: #2ba88a;
+    --chart-4: #3e8fd8;
+    --chart-5: #c9579e;
 
     --radius: 0.375rem;
 
@@ -189,5 +190,50 @@
         caret-color: var(--foreground);
         box-shadow: 0 0 0 1000px var(--elevated) inset;
         transition: background-color 9999s ease-out 0s;
+    }
+}
+
+/* Honour the OS reduced-motion setting and the in-app "Reduce animation" preference. */
+@media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+    }
+}
+[data-reduced-motion] *,
+[data-reduced-motion] *::before,
+[data-reduced-motion] *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+}
+
+/* Print-friendly reports: light, ink-saving palette and no navigation chrome. */
+@media print {
+    :root {
+        color-scheme: light;
+        --background: #ffffff;
+        --surface: #ffffff;
+        --card: #ffffff;
+        --elevated: #f4f4f5;
+        --foreground: #111111;
+        --card-foreground: #111111;
+        --subtle-foreground: #333333;
+        --muted-foreground: #555555;
+        --border: #d4d4d8;
+        --primary: #b4471c;
+        --violet: #4c3bb8;
+        --violet-soft: #4c3bb8;
+    }
+    [data-slot="sidebar"],
+    [data-slot="sidebar-gap"],
+    [data-slot="toast-viewport"] {
+        display: none !important;
+    }
+    body {
+        background: #ffffff;
     }
 }

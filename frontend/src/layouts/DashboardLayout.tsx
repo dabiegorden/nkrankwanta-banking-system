@@ -1,0 +1,110 @@
+import { useEffect } from "react"
+import { CircleAlert, RotateCw } from "lucide-react"
+import { Outlet, useNavigation } from "react-router"
+
+import { DashboardHeader } from "@/components/dashboard/DashboardHeader"
+import { DashboardSidebar } from "@/components/dashboard/DashboardSidebar"
+import type { PortalConfig } from "@/components/dashboard/portal"
+import { BrandMark } from "@/components/BrandLogo"
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import { Button } from "@/components/ui/button"
+import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar"
+import { Skeleton } from "@/components/ui/skeleton"
+import { Toaster } from "@/components/ui/toast"
+import { setDatePattern } from "@/lib/format"
+import { useBankingStore } from "@/src/stores/bankingStore"
+
+/**
+ * Shared shell for every role portal: sidebar, header with search,
+ * notifications and account menu, and the routed page. It waits for the
+ * banking data before rendering pages, and shows a clear error state when
+ * the banking service is unavailable.
+ */
+export function DashboardLayout({ portal }: { portal: PortalConfig }) {
+  const status = useBankingStore((state) => state.status)
+  const error = useBankingStore((state) => state.error)
+  const settings = useBankingStore((state) => state.data?.settings)
+  const load = useBankingStore((state) => state.load)
+  const navigation = useNavigation()
+
+  useEffect(() => {
+    void load()
+  }, [load])
+
+  if (status !== "ready" || !settings) {
+    return <LoadingOrError error={status === "error" ? error : null} onRetry={() => void load({ force: true })} />
+  }
+
+  // Display preference only; applied before pages format any dates.
+  setDatePattern(settings.dateFormat)
+
+  return (
+    <Toaster>
+      <a
+        href="#main-content"
+        className="sr-only z-[60] rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground focus:not-sr-only focus:fixed focus:top-3 focus:left-3"
+      >
+        Skip to main content
+      </a>
+      <SidebarProvider defaultOpen={!settings.sidebarCollapsed} data-reduced-motion={settings.reducedMotion || undefined}>
+        <DashboardSidebar portal={portal} />
+        <SidebarInset id="main-content" tabIndex={-1} className="min-w-0 outline-none">
+          <div
+            aria-hidden="true"
+            className={`pointer-events-none fixed inset-x-0 top-0 z-50 h-0.5 origin-left bg-gradient-to-r from-primary to-violet transition-opacity ${navigation.state === "loading" ? "animate-pulse opacity-100" : "opacity-0"}`}
+          />
+          <DashboardHeader portal={portal} />
+          <div className="relative isolate flex min-w-0 flex-1 flex-col">
+            <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 -z-10 h-72 bg-[radial-gradient(ellipse_at_top,rgba(255,128,80,0.07),transparent_65%)]" />
+            <div className="mx-auto flex w-full max-w-[100rem] min-w-0 flex-1 flex-col gap-6 px-4 py-6 sm:px-6 lg:px-8">
+              <Outlet />
+            </div>
+          </div>
+        </SidebarInset>
+      </SidebarProvider>
+    </Toaster>
+  )
+}
+
+function LoadingOrError({ error, onRetry }: { error: string | null; onRetry: () => void }) {
+  if (error) {
+    return (
+      <main className="flex min-h-svh items-center justify-center bg-background p-4">
+        <div className="w-full max-w-md">
+          <BrandMark className="mb-6 size-11" />
+          <Alert variant="destructive">
+            <CircleAlert aria-hidden="true" />
+            <AlertTitle>Banking records are unavailable</AlertTitle>
+            <AlertDescription>{error}</AlertDescription>
+          </Alert>
+          <Button className="mt-4" size="lg" onClick={onRetry}>
+            <RotateCw aria-hidden="true" />
+            Try again
+          </Button>
+        </div>
+      </main>
+    )
+  }
+  return (
+    <div className="flex min-h-svh bg-background" role="status" aria-live="polite">
+      <span className="sr-only">Loading banking records…</span>
+      <div className="hidden w-64 shrink-0 flex-col gap-3 border-r border-border bg-sidebar p-4 md:flex">
+        <Skeleton className="h-10 w-40" />
+        <Skeleton className="h-10 w-full" />
+        {Array.from({ length: 10 }, (_, i) => (
+          <Skeleton key={i} className="h-8 w-full" />
+        ))}
+      </div>
+      <div className="flex flex-1 flex-col gap-6 p-6">
+        <Skeleton className="h-10 w-full max-w-md" />
+        <Skeleton className="h-40 w-full" />
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          {Array.from({ length: 4 }, (_, i) => (
+            <Skeleton key={i} className="h-28" />
+          ))}
+        </div>
+        <Skeleton className="h-72 w-full" />
+      </div>
+    </div>
+  )
+}
