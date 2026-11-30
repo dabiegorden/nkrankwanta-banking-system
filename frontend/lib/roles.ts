@@ -1,6 +1,7 @@
 import { Landmark, ShieldCheck, UserRound, Wallet, type LucideIcon } from "lucide-react"
 
-import type { UserRole } from "@/src/types/auth.types"
+import type { LabelTone } from "@/lib/banking-labels"
+import type { AccountStatus, UserRole } from "@/src/types/auth.types"
 
 export const USER_ROLES: readonly UserRole[] = [
   "administrator",
@@ -79,4 +80,12 @@ export function resolvePostLoginPath(role: UserRole, requested: unknown): string
     return requested
   }
   return ROLE_CONFIG[role].homePath
+}
+
+/** Server account statuses (live mode) with badge tones. */
+export const ACCOUNT_STATUS_LABELS: Record<AccountStatus, LabelTone> = {
+  active: { label: "Active", tone: "success" },
+  inactive: { label: "Inactive", tone: "neutral" },
+  suspended: { label: "Suspended", tone: "warning" },
+  archived: { label: "Archived", tone: "danger" },
 }

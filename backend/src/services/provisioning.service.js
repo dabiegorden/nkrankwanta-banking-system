@@ -12,7 +12,7 @@ import { normalizeGhanaPhone } from "./sms.service.js";
  * New accounts start with an unverified email/phone and no 2FA, so the first
  * sign-in must complete email verification and authenticator enrollment.
  */
-const provisionSchema = z.object({
+export const provisionSchema = z.object({
   name: z.string().trim().min(2).max(100),
   email: z.email().trim().toLowerCase(),
   username: z
@@ -35,8 +35,13 @@ const provisionSchema = z.object({
 
 const fieldErrors = (error) => Object.fromEntries(error.issues.map((issue) => [issue.path.join("."), issue.message]));
 
-/** Creates one account. Returns { status: "created", userId } or a refusal. */
-export async function createProvisionedUser(input) {
+const isUniqueViolation = (error) => error?.code === "23505" || error?.cause?.code === "23505";
+
+/**
+ * Creates one account. Returns { status: "created", userId } or a refusal.
+ * `actorUserId` attributes the audit event to the provisioning Administrator.
+ */
+export async function createProvisionedUser(input, { actorUserId, headers } = {}) {
   const parsed = provisionSchema.safeParse(input);
   if (!parsed.success) return { status: "invalid", fields: fieldErrors(parsed.error) };
   const data = parsed.data;
@@ -47,17 +52,24 @@ export async function createProvisionedUser(input) {
   if (usernameOwner) return { status: "conflict", reason: "username_in_use" };
 
   const passwordHash = await ctx.password.hash(data.password);
-  const user = await ctx.internalAdapter.createUser({
-    name: data.name,
-    email: data.email,
-    emailVerified: false,
-    username: data.username.toLowerCase(),
-    displayUsername: data.username,
-    role: data.role,
-    status: "active",
-    phoneNumber: data.phoneNumber ?? null,
-    phoneNumberVerified: false,
-  });
+  let user;
+  try {
+    user = await ctx.internalAdapter.createUser({
+      name: data.name,
+      email: data.email,
+      emailVerified: false,
+      username: data.username.toLowerCase(),
+      displayUsername: data.username,
+      role: data.role,
+      status: "active",
+      phoneNumber: data.phoneNumber ?? null,
+      phoneNumberVerified: false,
+    });
+  } catch (error) {
+    // A concurrent request claimed the email or username first.
+    if (isUniqueViolation(error)) return { status: "conflict", reason: "email_or_username_in_use" };
+    throw error;
+  }
 
   try {
     await ctx.internalAdapter.createAccount({ userId: user.id, providerId: "credential", accountId: user.id, password: passwordHash });
@@ -66,7 +78,13 @@ export async function createProvisionedUser(input) {
     throw error;
   }
 
-  await recordAuthEvent({ event: "account.provisioned", outcome: "success", actorUserId: user.id, metadata: { role: data.role } });
+  await recordAuthEvent({
+    event: "account.provisioned",
+    outcome: "success",
+    actorUserId: actorUserId ?? user.id,
+    headers,
+    metadata: { role: data.role, targetUserId: user.id },
+  });
   return { status: "created", userId: user.id };
 }
 

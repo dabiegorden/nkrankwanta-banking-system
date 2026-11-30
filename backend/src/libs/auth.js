@@ -11,6 +11,7 @@ import * as schema from "../models/auth.schema.js";
 import { CLIENT_IP_HEADER, recordAuthEvent } from "../services/audit.service.js";
 import { sendTemplatedEmail } from "../services/email.service.js";
 import { notifySecurityEvent } from "../services/security-alert.service.js";
+import { consumeAccountQuota } from "../middleware/rate-limit.js";
 
 const OTP_EXPIRES_IN_SECONDS = 10 * 60;
 const MINUTE = 60;
@@ -86,8 +87,30 @@ async function isSignInChallenge(ctx) {
   return Boolean(challenge) && !session;
 }
 
+/** Per-account (email-keyed) quotas for emailed codes, across all client IPs. */
+const ACCOUNT_QUOTA_PATHS = {
+  "/email-otp/request-password-reset": ["password-reset"],
+  "/email-otp/send-verification-otp": ["email-verification-cooldown", "email-verification"],
+};
+
+async function enforceAccountQuota(ctx) {
+  const kinds = ACCOUNT_QUOTA_PATHS[ctx.path];
+  const email = ctx.body?.email;
+  if (!kinds || typeof email !== "string") return;
+  for (const kind of kinds) {
+    const { allowed, retryAfterSeconds } = await consumeAccountQuota(kind, email);
+    if (!allowed) {
+      await recordAuthEvent({ event: "rate_limit.account", outcome: "denied", headers: ctx.headers, metadata: { path: ctx.path, quota: kind } });
+      ctx.setHeader("Retry-After", String(retryAfterSeconds));
+      throw new APIError("TOO_MANY_REQUESTS", { code: "RATE_LIMITED", message: "Too many code requests for this address. Please wait before trying again." });
+    }
+  }
+}
+
 const beforeHook = createAuthMiddleware(async (ctx) => {
   const path = ctx.path;
+
+  await enforceAccountQuota(ctx);
 
   // Email OTP may only be requested for email verification; sign-in and
   // email-change OTPs would bypass the password + TOTP requirement.
@@ -216,7 +239,13 @@ async function sendVerificationOTP({ email, otp, type }, ctx) {
   if (type === "email-verification") {
     const result = await sendTemplatedEmail({ to: email, template: "emailVerification", data: { code: otp, expiresInMinutes } });
     if (result.status === "failed") {
-      throw new APIError("SERVICE_UNAVAILABLE", { code: "EMAIL_DELIVERY_FAILED", message: "The verification email could not be sent. Please try again later." });
+      await recordAuthEvent({ event: "email.verification_delivery", outcome: "failure", headers: ctx?.headers, metadata: { reason: result.reason, path: ctx?.path } });
+      // During sign-in the caller has already proved the password, so the
+      // failure is reported truthfully. The public resend endpoint stays
+      // generic (it answers identically for unknown addresses).
+      if (ctx?.path !== "/email-otp/send-verification-otp") {
+        throw new APIError("SERVICE_UNAVAILABLE", { code: "EMAIL_DELIVERY_FAILED", message: "The verification email could not be sent. Please try again later." });
+      }
     }
     return;
   }

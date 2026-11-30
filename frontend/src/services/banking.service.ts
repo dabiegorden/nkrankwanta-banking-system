@@ -1,13 +1,13 @@
+import { IS_DEMO } from "@/src/services/app-mode"
 import { demoBankingService } from "@/src/services/demo-banking.service"
 import type { BankingResult, BankingService } from "@/src/types/banking.types"
 
 /**
- * Demo banking records are on by default for the frontend phases. Build with
- * VITE_ENABLE_DEMO_DATA=false to exclude them: the demo service and its seed
- * are then tree-shaken out and the portal reports that no banking service is
- * connected. It never falls back to demonstration data.
+ * Demo banking records exist only in explicitly selected demo mode. Live
+ * (real-auth) sessions never receive fictional records: banking modules
+ * report that no banking service is connected until their APIs exist.
  */
-export const DEMO_DATA_ENABLED: boolean = import.meta.env.VITE_ENABLE_DEMO_DATA !== "false"
+export const DEMO_DATA_ENABLED: boolean = IS_DEMO
 
 const unavailable = async (): Promise<BankingResult<never>> => ({
   ok: false,

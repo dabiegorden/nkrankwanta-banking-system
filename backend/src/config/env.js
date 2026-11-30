@@ -36,6 +36,8 @@ const schema = z.object({
   TRUST_PROXY: z.string().optional(),
   SESSION_EXPIRES_IN_SECONDS: z.coerce.number().int().min(900).default(8 * 60 * 60),
   SESSION_UPDATE_AGE_SECONDS: z.coerce.number().int().min(60).default(30 * 60),
+  // Sensitive administrative actions require a sign-in at most this old.
+  RECENT_AUTH_MAX_AGE_SECONDS: z.coerce.number().int().min(300).default(30 * 60),
   RESEND_API_KEY: z.string().min(1),
   RESEND_FROM_EMAIL: z.string().min(3),
   ARKESEL_API_KEY: z.string().min(1),
@@ -75,6 +77,7 @@ export const config = Object.freeze({
     baseURL: env.BETTER_AUTH_URL.replace(/\/+$/, ""),
     sessionExpiresIn: env.SESSION_EXPIRES_IN_SECONDS,
     sessionUpdateAge: env.SESSION_UPDATE_AGE_SECONDS,
+    recentAuthMaxAge: env.RECENT_AUTH_MAX_AGE_SECONDS,
   },
   frontendUrl: env.FRONTEND_URL.replace(/\/+$/, ""),
   allowedOrigins: [...new Set([env.FRONTEND_URL.replace(/\/+$/, ""), ...csv(env.ALLOWED_ORIGINS ?? "")])],

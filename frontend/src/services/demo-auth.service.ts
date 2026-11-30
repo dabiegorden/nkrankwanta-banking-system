@@ -163,11 +163,17 @@ export const demoAuthService: AuthService = {
     if (account.profile.status !== "active") {
       return fail("account_inactive", "This account is not active. Contact an administrator.")
     }
-    return { ok: true, data: { ...account.profile } }
+    return { ok: true, data: { next: "authenticated", user: { ...account.profile } } }
+  },
+
+  // The demo has no server session; the store restores its own browser copy.
+  async getSession() {
+    return { ok: true, data: null }
   },
 
   async logout() {
     await delay()
+    return { ok: true, data: undefined }
   },
 
   async requestPasswordReset({ email }) {

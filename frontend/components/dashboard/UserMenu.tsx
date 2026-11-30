@@ -16,18 +16,19 @@ import {
 import { initials } from "@/lib/format"
 import { ROLE_CONFIG } from "@/lib/roles"
 import { useAuthStore } from "@/src/stores/authStore"
-import { useBankingData } from "@/src/stores/bankingStore"
+import { useBankingStore } from "@/src/stores/bankingStore"
+import { IS_DEMO } from "@/src/services/app-mode"
 
 /** Signed-in identity with profile, settings and sign-out actions. */
 export function UserMenu({ portal }: { portal: PortalConfig }) {
   const authUser = useAuthStore((state) => state.user)
   const signOut = useAuthStore((state) => state.signOut)
-  const data = useBankingData()
+  const data = useBankingStore((state) => state.data)
   const navigate = useNavigate()
   if (!authUser) return null
 
   // Display details come from the directory record so profile edits show here.
-  const record = data.users.find((u) => u.id === authUser.id)
+  const record = data?.users.find((u) => u.id === authUser.id)
   const name = record?.displayName ?? authUser.displayName
   const roleLabel = ROLE_CONFIG[authUser.role].label
 
@@ -50,7 +51,7 @@ export function UserMenu({ portal }: { portal: PortalConfig }) {
           <DropdownMenuLabel className="flex flex-col gap-0.5 px-2 py-2">
             <span className="truncate text-sm font-semibold text-foreground">{name}</span>
             <span className="truncate text-xs font-normal">{authUser.email}</span>
-            <span className="text-xs font-normal">{roleLabel} · Demo session</span>
+            <span className="text-xs font-normal">{roleLabel} · {IS_DEMO ? "Demo session" : "Secure session"}</span>
           </DropdownMenuLabel>
         </DropdownMenuGroup>
         <DropdownMenuSeparator />
@@ -59,7 +60,7 @@ export function UserMenu({ portal }: { portal: PortalConfig }) {
             <UserRound aria-hidden="true" />
             My profile
           </DropdownMenuItem>
-          {portal.settingsPath && (
+          {portal.settingsPath && IS_DEMO && (
             <DropdownMenuItem onClick={() => navigate(portal.settingsPath!)}>
               <Settings aria-hidden="true" />
               System settings

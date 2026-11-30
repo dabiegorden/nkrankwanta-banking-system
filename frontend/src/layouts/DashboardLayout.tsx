@@ -13,16 +13,24 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Toaster } from "@/components/ui/toast"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { setDatePattern } from "@/lib/format"
+import { IS_DEMO } from "@/src/services/app-mode"
 import { useAuthStore } from "@/src/stores/authStore"
 import { useBankingStore } from "@/src/stores/bankingStore"
 
+/** Live sessions have no banking dataset yet: the shell renders with default preferences. */
+const LIVE_SETTINGS = { sidebarCollapsed: false, reducedMotion: false }
+
 /**
  * Shared shell for every role portal: sidebar, header with search,
- * notifications and account menu, and the routed page. It waits for the
- * banking data before rendering pages, and shows a clear error state when
- * the banking service is unavailable.
+ * notifications and account menu, and the routed page. In demo mode it waits
+ * for the banking data before rendering pages and shows a clear error state
+ * when it is unavailable. Live sessions never load demonstration records.
  */
 export function DashboardLayout({ portal }: { portal: PortalConfig }) {
+  return IS_DEMO ? <DemoDashboardLayout portal={portal} /> : <DashboardShell portal={portal} settings={LIVE_SETTINGS} />
+}
+
+function DemoDashboardLayout({ portal }: { portal: PortalConfig }) {
   const status = useBankingStore((state) => state.status)
   const error = useBankingStore((state) => state.error)
   const settings = useBankingStore((state) => state.data?.settings)
@@ -30,7 +38,6 @@ export function DashboardLayout({ portal }: { portal: PortalConfig }) {
   const userId = useAuthStore((state) => state.user?.id)
   // The directory record, not the browser session, decides whether this user may act.
   const staffStatus = useBankingStore((state) => state.data?.users.find((u) => u.id === userId)?.status)
-  const navigation = useNavigation()
 
   // Records are scoped to the signed-in user, so a different user always loads their own snapshot.
   useEffect(() => {
@@ -44,6 +51,19 @@ export function DashboardLayout({ portal }: { portal: PortalConfig }) {
   // Display preference only; applied before pages format any dates.
   setDatePattern(settings.dateFormat)
 
+  return <DashboardShell portal={portal} settings={settings} staffStatus={staffStatus} />
+}
+
+function DashboardShell({
+  portal,
+  settings,
+  staffStatus,
+}: {
+  portal: PortalConfig
+  settings: { sidebarCollapsed: boolean; reducedMotion: boolean }
+  staffStatus?: string
+}) {
+  const navigation = useNavigation()
   return (
     <PortalContext.Provider value={portal}>
       <Toaster>

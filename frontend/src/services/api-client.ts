@@ -1,0 +1,79 @@
+import { API_BASE_URL } from "@/src/services/app-mode"
+
+/**
+ * Minimal JSON client for the versioned Express API. Requests always carry the
+ * HttpOnly Better Auth session cookie (credentials: "include"); nothing
+ * authentication-related is read from or written to browser storage.
+ */
+
+export interface ApiError {
+  status: number
+  code: string
+  message: string
+  fields?: Record<string, string>
+  retryAfter?: number
+}
+
+export type ApiResult<T> = { ok: true; data: T } | { ok: false; error: ApiError }
+
+/** Session-level failures the auth store reacts to (401 and specific 403 codes). */
+export type SessionFailure = "UNAUTHENTICATED" | "ACCOUNT_INACTIVE" | "TWO_FACTOR_ENROLLMENT_REQUIRED"
+
+let sessionFailureListener: ((failure: SessionFailure) => void) | null = null
+
+export function onSessionFailure(listener: (failure: SessionFailure) => void) {
+  sessionFailureListener = listener
+}
+
+const REQUEST_TIMEOUT_MS = 15_000
+
+export function retryAfterSeconds(response: Response): number | undefined {
+  const value = Number(response.headers.get("Retry-After"))
+  return Number.isFinite(value) && value > 0 ? value : undefined
+}
+
+export async function apiRequest<T>(
+  path: string,
+  options: { method?: "GET" | "POST" | "PATCH"; body?: unknown; query?: Record<string, string | number | undefined> } = {}
+): Promise<ApiResult<T>> {
+  const url = new URL(`${API_BASE_URL}/api/v1${path}`)
+  for (const [key, value] of Object.entries(options.query ?? {})) {
+    if (value !== undefined && value !== "") url.searchParams.set(key, String(value))
+  }
+
+  let response: Response
+  try {
+    response = await fetch(url, {
+      method: options.method ?? "GET",
+      credentials: "include",
+      headers: options.body !== undefined ? { "Content-Type": "application/json" } : undefined,
+      body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    })
+  } catch {
+    return {
+      ok: false,
+      error: { status: 0, code: "NETWORK_ERROR", message: "The bank server could not be reached. Check your connection and try again." },
+    }
+  }
+
+  const payload = (await response.json().catch(() => null)) as
+    | { ok: true; data: T }
+    | { ok: false; error: { code: string; message: string; fields?: Record<string, string> } }
+    | null
+
+  if (response.ok && payload?.ok) return { ok: true, data: payload.data }
+
+  const error: ApiError = {
+    status: response.status,
+    code: payload && !payload.ok ? payload.error.code : "SERVICE_UNAVAILABLE",
+    message: payload && !payload.ok ? payload.error.message : "The service is temporarily unavailable. Please try again later.",
+    fields: payload && !payload.ok ? payload.error.fields : undefined,
+    retryAfter: retryAfterSeconds(response),
+  }
+  if (response.status === 401) sessionFailureListener?.("UNAUTHENTICATED")
+  else if (error.code === "ACCOUNT_INACTIVE" || error.code === "TWO_FACTOR_ENROLLMENT_REQUIRED") {
+    sessionFailureListener?.(error.code)
+  }
+  return { ok: false, error }
+}

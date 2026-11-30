@@ -12,7 +12,7 @@ import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
 import { isValidEmail } from "@/lib/validation"
 import { AuthLayout } from "@/src/layouts/AuthLayout"
-import { authService } from "@/src/services/auth.service"
+import { authService, DEMO_AUTH_ENABLED } from "@/src/services/auth.service"
 
 export function ForgotPasswordPage() {
   const navigate = useNavigate()
@@ -84,13 +84,20 @@ export function ForgotPasswordPage() {
             <FieldError id="recovery-email-error">{error}</FieldError>
           </Field>
 
-          <DemoNotice>
-            <p id="recovery-email-hint">
-              No email or SMS is sent. Use one of the demo addresses, such as{" "}
-              <span className="font-medium text-foreground">officer@example.com</span>; the
-              next screen shows the demo verification code.
+          {DEMO_AUTH_ENABLED ? (
+            <DemoNotice>
+              <p id="recovery-email-hint">
+                No email or SMS is sent. Use one of the demo addresses, such as{" "}
+                <span className="font-medium text-foreground">officer@example.com</span>; the
+                next screen shows the demo verification code.
+              </p>
+            </DemoNotice>
+          ) : (
+            <p id="recovery-email-hint" className="text-sm leading-relaxed text-muted-foreground">
+              If the address belongs to an active portal account, a six-digit code valid for 10
+              minutes will be emailed to it. New users set their first password here too.
             </p>
-          </DemoNotice>
+          )}
 
           <Button type="submit" size="xl" disabled={isLoading} className="w-full">
             {isLoading ? (

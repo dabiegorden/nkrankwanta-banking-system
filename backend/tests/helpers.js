@@ -1,0 +1,67 @@
+// Shared helpers for the backend integration tests.
+import { createHmac } from "node:crypto";
+
+export const ORIGIN = "http://localhost:5173";
+
+export const setBaseUrl = (url) => {
+  Client.base = url;
+};
+
+/** Minimal cookie-jar HTTP client that behaves like a browser on ORIGIN. */
+export class Client {
+  static base = "";
+  jar = new Map();
+  async req(method, path, body, { origin = ORIGIN, headers = {} } = {}) {
+    const cookie = [...this.jar].map(([k, v]) => `${k}=${v}`).join("; ");
+    const res = await fetch(Client.base + path, {
+      method,
+      headers: {
+        ...(origin ? { Origin: origin } : {}),
+        ...(cookie ? { Cookie: cookie } : {}),
+        ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
+        ...headers,
+      },
+      body: body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body),
+    });
+    const setCookies = res.headers.getSetCookie();
+    for (const raw of setCookies) {
+      const [pair] = raw.split(";");
+      const idx = pair.indexOf("=");
+      const name = pair.slice(0, idx);
+      const value = pair.slice(idx + 1);
+      if (!value || /max-age=0/i.test(raw)) this.jar.delete(name);
+      else this.jar.set(name, value);
+    }
+    const text = await res.text();
+    let json = null;
+    try { json = JSON.parse(text); } catch { /* non-JSON */ }
+    return { status: res.status, body: json, text, headers: res.headers, setCookies };
+  }
+  get = (p, o) => this.req("GET", p, undefined, o);
+  post = (p, b = {}, o) => this.req("POST", p, b, o);
+}
+
+function base32Decode(input) {
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  let bits = "";
+  for (const ch of input.replace(/=+$/, "").toUpperCase()) bits += alphabet.indexOf(ch).toString(2).padStart(5, "0");
+  const bytes = [];
+  for (let i = 0; i + 8 <= bits.length; i += 8) bytes.push(parseInt(bits.slice(i, i + 8), 2));
+  return Buffer.from(bytes);
+}
+
+/** RFC 6238 TOTP, as an authenticator app computes it from the otpauth URI. */
+export function totpFromUri(uri) {
+  const url = new URL(uri);
+  const key = base32Decode(url.searchParams.get("secret"));
+  const digits = Number(url.searchParams.get("digits") ?? 6);
+  const period = Number(url.searchParams.get("period") ?? 30);
+  const algorithm = (url.searchParams.get("algorithm") ?? "SHA1").toLowerCase().replace("-", "");
+  const counter = Buffer.alloc(8);
+  counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 1000 / period)));
+  const h = createHmac(algorithm, key).update(counter).digest();
+  const offset = h[h.length - 1] & 15;
+  return String((h.readUInt32BE(offset) & 0x7fffffff) % 10 ** digits).padStart(digits, "0");
+}
+
+export const wrongCode = (code) => (code === "000000" ? "111111" : "000000");

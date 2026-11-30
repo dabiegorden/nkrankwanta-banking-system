@@ -1,5 +1,8 @@
-import { createHash } from "node:crypto";
+import { createHash, createHmac, randomUUID } from "node:crypto";
 import { ipKeyGenerator, rateLimit } from "express-rate-limit";
+import { sql } from "drizzle-orm";
+import { config } from "../config/env.js";
+import { db } from "../config/db.js";
 import { sendError } from "../libs/api-response.js";
 
 /**
@@ -9,6 +12,8 @@ import { sendError } from "../libs/api-response.js";
  *
  * The default store is in-memory: counters reset on restart and are not
  * shared between instances. Use a shared store before horizontal scaling.
+ * Per-account limits (below) are database-backed and therefore already
+ * shared across processes and client IP addresses.
  */
 const FIFTEEN_MINUTES = 15 * 60 * 1000;
 
@@ -64,3 +69,42 @@ export const authRouteLimiters = [
   ["/two-factor/generate-backup-codes", sensitiveLimiter()],
   ["/change-password", sensitiveLimiter()],
 ];
+
+/** State-changing Administrator actions: 30 / 15 minutes / IP. */
+export const adminActionLimiter = limiter({ windowMs: FIFTEEN_MINUTES, limit: 30 });
+
+/**
+ * Per-account quotas for emailed codes, independent of the client IP. Keys
+ * are an HMAC of the normalised email, so raw addresses are never stored.
+ * The same quota applies whether or not the address belongs to an account,
+ * so a refusal discloses nothing about account existence. Counters live in
+ * Better Auth's database-backed rate_limit table (fixed window).
+ */
+export const ACCOUNT_QUOTAS = Object.freeze({
+  "password-reset": { windowMs: 60 * 60 * 1000, limit: 5 },
+  "email-verification": { windowMs: 60 * 60 * 1000, limit: 6 },
+  "email-verification-cooldown": { windowMs: 60 * 1000, limit: 1 },
+});
+
+export const accountQuotaKey = (kind, email) =>
+  `acct:${kind}:${createHmac("sha256", config.auth.secret).update(String(email).trim().toLowerCase()).digest("hex")}`;
+
+/** Counts one request. Returns { allowed, retryAfterSeconds }. */
+export async function consumeAccountQuota(kind, email) {
+  const { windowMs, limit } = ACCOUNT_QUOTAS[kind];
+  const now = Date.now();
+  const windowStart = now - windowMs;
+  const { rows } = await db.execute(sql`
+    insert into rate_limit (id, key, count, last_request)
+    values (${randomUUID()}, ${accountQuotaKey(kind, email)}, 1, ${now})
+    on conflict (key) do update set
+      count = case when rate_limit.last_request <= ${windowStart} then 1 else rate_limit.count + 1 end,
+      last_request = case when rate_limit.last_request <= ${windowStart} then ${now} else rate_limit.last_request end
+    returning count, last_request`);
+  const [row] = rows;
+  const count = Number(row.count);
+  return {
+    allowed: count <= limit,
+    retryAfterSeconds: Math.max(1, Math.ceil((Number(row.last_request) + windowMs - now) / 1000)),
+  };
+}
