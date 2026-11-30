@@ -8,13 +8,17 @@
     "start": "node src/server.js",
     "build": "echo backend ready",
     "generate": "npx drizzle-kit generate",
-    "migrate": "npx drizzle-kit migrate"
+    "migrate": "npx drizzle-kit migrate",
+    "auth:schema": "npx auth@1.7.29 generate --config src/libs/auth.js --output src/models/auth.schema.js -y",
+    "seed:admin": "node src/services/provisioning.service.js",
+    "test": "node --test --test-concurrency=1 \"tests/**/*.test.js\""
   },
   "keywords": [],
   "type": "module",
   "dependencies": {
     "@neondatabase/serverless": "^1.2.2",
     "bcryptjs": "^3.0.3",
+    "better-auth": "^1.7.29",
     "cloudinary": "^2.11.0",
     "compression": "^1.8.2",
     "cookie-parser": "^1.4.7",
@@ -35,6 +39,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@types/node": "^26.6.11",
     "drizzle-kit": "^0.31.11",
     "tsx": "^4.23.15"
   }
