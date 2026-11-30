@@ -22,7 +22,7 @@ import { useNow } from "@/hooks/use-now"
 import { useViewParam } from "@/hooks/use-view-param"
 import { LOAN_STATUS, optionsOf, TRANSACTION_STATUS } from "@/lib/banking-labels"
 import { buildRepaymentSchedule, canEditLoan, DISBURSED_STATUSES, LOAN_ASSUMPTIONS, maskAccountNumber, pesewasToDecimal, type LoanPosition } from "@/lib/banking-rules"
-import { customerName, getIndex, loanPosition, userName } from "@/lib/banking-selectors"
+import { customerName, disbursementLabel, getIndex, loanPosition, userName } from "@/lib/banking-selectors"
 import { formatDate, formatDateTime, formatGhs } from "@/lib/format"
 import { matchesQuery } from "@/lib/utils"
 import { useBankingData } from "@/src/stores/bankingStore"
@@ -186,7 +186,7 @@ function LoanDetails({ data, row, now }: { data: BankingDataset; row: Row; now: 
           { label: "Repayment account", value: account ? <RecordLink to="/admin/accounts" id={account.id}>{maskAccountNumber(account.accountNumber)}</RecordLink> : "—" },
           { label: "Recorded by", value: `${userName(data, loan.recordedBy)} · ${formatDateTime(loan.appliedAt)}` },
           { label: "Decision", value: loan.decidedAt ? `${userName(data, loan.decidedBy)} · ${formatDateTime(loan.decidedAt)}` : "Awaiting independent review" },
-          { label: "Disbursed", value: loan.disbursedAt ? formatDate(loan.disbursedAt) : "Not disbursed" },
+          { label: "Disbursed", value: disbursementLabel(data, loan) },
           { label: "Next instalment", value: position.nextDue ? `${formatGhs(position.nextDue.total - position.nextDue.paid)} due ${formatDate(position.nextDue.dueDate)}` : disbursed ? "None outstanding" : "—", wide: true },
           ...(loan.decisionReason ? [{ label: "Decision note", value: loan.decisionReason, wide: true }] : []),
         ]}

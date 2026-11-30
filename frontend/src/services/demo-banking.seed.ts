@@ -1003,13 +1003,23 @@ export function generateDemoDataset(now: number = Date.now(), seed: number = DEM
     if (userId) notifications.push({ ...n, id: "", audience: ["customer"], recipientId: userId, readBy: n.createdAt < now - 3 * DAY_MS ? [userId] : [] })
   }
   const receiptOf = new Map(receipts.map((r) => [r.transactionId, r]))
+  // Each portal customer keeps notices for their three latest reviewed entries even when older than 14 days.
+  const latestReviewed = new Set(
+    [...portalUserOf.keys()].flatMap((customerId) =>
+      transactions
+        .filter((t) => t.customerId === customerId && t.reviewedAt && t.type !== "reversal" && t.type !== "loan_disbursement")
+        .sort((x, y) => y.reviewedAt! - x.reviewedAt!)
+        .slice(0, 3)
+        .map((t) => t.id)
+    )
+  )
   for (const tx of transactions) {
     if (!portalUserOf.has(tx.customerId) || tx.type === "reversal" || tx.type === "loan_disbursement") continue
     const amount = formatGhs(tx.amount)
     if (tx.status === "pending_verification" && tx.channel === "field") {
       customerNote(tx.customerId, { category: "transaction", title: "Collection recorded", message: `${tx.id} (${amount}) was recorded by your collector and is awaiting independent verification by the bank. It is not part of your approved balance yet.`, createdAt: tx.createdAt, link: `/admin/transactions?view=${tx.id}` })
     }
-    if (!tx.reviewedAt || now - tx.reviewedAt > 14 * DAY_MS) continue
+    if (!tx.reviewedAt || (now - tx.reviewedAt > 14 * DAY_MS && !latestReviewed.has(tx.id))) continue
     if (tx.status === "rejected") {
       customerNote(tx.customerId, { category: "transaction", title: "Transaction not approved", message: `${tx.id} (${amount}) was not approved after independent review. Your balance was not affected.`, createdAt: tx.reviewedAt, link: `/admin/transactions?view=${tx.id}` })
       continue

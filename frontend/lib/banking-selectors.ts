@@ -18,6 +18,7 @@ import {
   type LoanPosition,
 } from "@/lib/banking-rules"
 import { TRANSACTION_TYPE } from "@/lib/banking-labels"
+import { formatDate } from "@/lib/format"
 import type { UserRole } from "@/src/types/auth.types"
 import type {
   ApprovalItemType,
@@ -557,6 +558,17 @@ export function customerKycProgress(customer: Customer): { done: number; total: 
 /** The disbursement posting recorded for a loan that is still pending or approved, if any. */
 export function activeDisbursement(data: BankingDataset, loanId: string): Transaction | undefined {
   return data.transactions.find((t) => t.loanId === loanId && t.type === "loan_disbursement" && t.status !== "rejected")
+}
+
+/**
+ * How a loan's disbursement is shown. Seeded loans disbursed before the
+ * demonstration accounting period have no disbursement posting: they are
+ * opening obligations, never back-filled, so balances are not double-counted.
+ */
+export function disbursementLabel(data: BankingDataset, loan: Loan): string {
+  if (!loan.disbursedAt) return "Not disbursed"
+  const date = formatDate(loan.disbursedAt)
+  return activeDisbursement(data, loan.id) ? date : `${date} · opening obligation (before the demo ledger period)`
 }
 
 export interface VerificationPoint {

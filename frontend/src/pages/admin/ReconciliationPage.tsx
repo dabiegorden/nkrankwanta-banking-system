@@ -248,7 +248,7 @@ function BatchDetails({ data, row }: { data: BankingDataset; row: Row }) {
           </Button>
         </form>
       </section>
-      <DemoNotice title="Resolution belongs to officer review">Matching or resolving a discrepancy is an officer decision in Phase 4. Administrators can annotate, assign and escalate.</DemoNotice>
+      <DemoNotice title="Resolution belongs to officer review">Matching or resolving a discrepancy is a bank officer decision. Administrators can annotate, assign and escalate.</DemoNotice>
     </div>
   )
 }

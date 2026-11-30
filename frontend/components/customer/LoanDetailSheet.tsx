@@ -12,7 +12,7 @@ import { Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs"
 import { useNow } from "@/hooks/use-now"
 import { LOAN_STATUS, TRANSACTION_STATUS, TRANSACTION_TYPE } from "@/lib/banking-labels"
 import { buildRepaymentSchedule, DISBURSED_STATUSES, LOAN_ASSUMPTIONS, monthlyInstalment, projectedSchedule } from "@/lib/banking-rules"
-import { getIndex, loanPosition } from "@/lib/banking-selectors"
+import { disbursementLabel, getIndex, loanPosition } from "@/lib/banking-selectors"
 import { formatDate, formatDateTime, formatGhs } from "@/lib/format"
 import { useBankingData } from "@/src/stores/bankingStore"
 import type { BankingDataset, Loan } from "@/src/types/banking.types"
@@ -69,7 +69,7 @@ function LoanBody({ data, loan, defaultTab }: { data: BankingDataset; loan: Loan
           { label: "Arrears", value: position.arrears ? <span className="font-semibold text-warning">{formatGhs(position.arrears)}</span> : "None" },
           { label: "Linked account", value: <RecordLink to={routes.account} id={loan.accountId}>{maskedAccount(data, loan.accountId)}</RecordLink> },
           { label: "Decision date", value: loan.decidedAt ? formatDate(loan.decidedAt) : "Awaiting independent review" },
-          { label: "Disbursed", value: loan.disbursedAt ? formatDate(loan.disbursedAt) : "Not disbursed" },
+          { label: "Disbursed", value: disbursementLabel(data, loan) },
           { label: "Next instalment", value: position.nextDue ? `${formatGhs(position.nextDue.total - position.nextDue.paid)} due ${formatDate(position.nextDue.dueDate)}` : disbursed ? "None outstanding" : "—" },
           ...(pending ? [{ label: "Repayments awaiting verification", value: `${formatGhs(pending)} (not yet deducted)`, wide: true }] : []),
         ]}

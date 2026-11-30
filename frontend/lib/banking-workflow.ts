@@ -529,6 +529,27 @@ export function validateVisit(data: BankingDataset, collectorId: string, input: 
 }
 
 /**
+ * Whether a bank officer can close a submitted field visit. Nonfinancial
+ * visits (KYC or account follow-ups) may be completed once their outcome is
+ * reviewed. A visit whose collections were all rejected can never be marked
+ * completed; it is returned for follow-up so the collector revisits it or an
+ * administrator reassigns or cancels it. Pending collections and requested
+ * corrections decide the visit through their own review instead.
+ */
+export function assignmentReviewState(data: BankingDataset, assignment: FieldAssignment, now: number): { blocker: string | null; canComplete: boolean } {
+  const status = effectiveAssignmentStatus(assignment, now)
+  if (status !== "submitted") return { blocker: `This visit is ${status.replace("_", " ")}; only submitted visits are reviewed.`, canComplete: false }
+  const linked = assignment.transactionIds.map((id) => getIndex(data).txById.get(id)).filter((t) => t !== undefined)
+  const pending = linked.find((t) => t.status === "pending_verification")
+  if (pending) return { blocker: `Collection ${pending.id} awaits verification. Its decision closes the visit.`, canComplete: false }
+  const awaitingCorrection = linked.find(
+    (t) => t.status === "rejected" && !correctionFor(data, t.id) && (getIndex(data).approvalsByItem.get(t.id) ?? []).some((a) => a.action === "correction_requested")
+  )
+  if (awaitingCorrection) return { blocker: `A correction of ${awaitingCorrection.id} was requested from the collector. The corrected submission closes the visit.`, canComplete: false }
+  return { blocker: null, canComplete: PURPOSE_COLLECTION_TYPES[assignment.purpose].length === 0 }
+}
+
+/**
  * Why the signed-in collector cannot submit a correction for a transaction,
  * or null when they can: it must be their own rejected submission, the
  * reviewer must have requested a correction, and only one correction may exist.

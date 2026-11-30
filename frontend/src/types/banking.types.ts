@@ -677,6 +677,11 @@ export interface BankingService {
 
   addAssignmentNote(id: string, text: string): Promise<BankingResult<FieldAssignment>>
   escalateAssignment(id: string, reason: string): Promise<BankingResult<ExceptionCase>>
+  /**
+   * Bank officer review of a submitted visit: "complete" closes a reviewed
+   * nonfinancial visit; "follow_up" returns it to in progress. Never moves money.
+   */
+  reviewAssignment(id: string, decision: "complete" | "follow_up", note: string): Promise<BankingResult<FieldAssignment>>
 
   assignException(id: string, userId: string): Promise<BankingResult<ExceptionCase>>
   /** A bank officer takes an unassigned exception and starts the investigation. */

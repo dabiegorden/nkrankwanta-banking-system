@@ -22,9 +22,9 @@ import { useBankingAction } from "@/hooks/use-banking-action"
 import { useNow } from "@/hooks/use-now"
 import { CUSTOMER_STATUS, LOAN_STATUS, REVIEW_STANDING, TRANSACTION_STATUS, TRANSACTION_TYPE } from "@/lib/banking-labels"
 import { buildRepaymentSchedule, DISBURSED_STATUSES, LOAN_ASSUMPTIONS, maskAccountNumber, monthlyInstalment, projectedSchedule } from "@/lib/banking-rules"
-import { accountBalance, activeDisbursement, customerKycProgress, customerName, getIndex, loanPosition, userName } from "@/lib/banking-selectors"
+import { accountBalance, activeDisbursement, customerKycProgress, disbursementLabel, customerName, getIndex, loanPosition, userName } from "@/lib/banking-selectors"
 import { disbursementRequestChecks, firstFailure, loanApprovalChecks, loanDecisionChecks, reviewStanding } from "@/lib/banking-workflow"
-import { formatDate, formatDateTime, formatGhs } from "@/lib/format"
+import { formatDateTime, formatGhs } from "@/lib/format"
 import { useAuthStore } from "@/src/stores/authStore"
 import { useBankingData } from "@/src/stores/bankingStore"
 import type { BankingDataset, Loan } from "@/src/types/banking.types"
@@ -187,7 +187,7 @@ function LoanBody({ data, loan, defaultTab }: { data: BankingDataset; loan: Loan
               { label: "Flat annual rate · term", value: `${(loan.annualRateBps / 100).toFixed(2)}% · ${loan.termMonths} months` },
               { label: "Recorded by (maker)", value: `${userName(data, loan.recordedBy)} · ${formatDateTime(loan.appliedAt)}` },
               { label: "Reviewer", value: loan.decidedBy ? `${userName(data, loan.decidedBy)} · ${formatDateTime(loan.decidedAt!)}` : loan.assignedReviewerId ? `Assigned to ${userName(data, loan.assignedReviewerId)}` : "Not yet assigned" },
-              { label: "Disbursed", value: loan.disbursedAt ? formatDate(loan.disbursedAt) : "Not disbursed" },
+              { label: "Disbursed", value: disbursementLabel(data, loan) },
               ...(loan.decisionReason ? [{ label: "Decision note", value: loan.decisionReason, wide: true }] : []),
             ]}
           />

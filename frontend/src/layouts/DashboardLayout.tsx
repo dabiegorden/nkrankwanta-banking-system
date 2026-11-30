@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button"
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Toaster } from "@/components/ui/toast"
+import { TooltipProvider } from "@/components/ui/tooltip"
 import { setDatePattern } from "@/lib/format"
 import { useAuthStore } from "@/src/stores/authStore"
 import { useBankingStore } from "@/src/stores/bankingStore"
@@ -52,29 +53,31 @@ export function DashboardLayout({ portal }: { portal: PortalConfig }) {
         >
           Skip to main content
         </a>
-        <SidebarProvider defaultOpen={!settings.sidebarCollapsed} data-reduced-motion={settings.reducedMotion || undefined}>
-          <DashboardSidebar portal={portal} />
-          <SidebarInset id="main-content" tabIndex={-1} className="min-w-0 outline-none">
-            <div
-              aria-hidden="true"
-              className={`pointer-events-none fixed inset-x-0 top-0 z-50 h-0.5 origin-left bg-gradient-to-r from-primary to-violet transition-opacity ${navigation.state === "loading" ? "animate-pulse opacity-100" : "opacity-0"}`}
-            />
-            <DashboardHeader portal={portal} />
-            <div className="relative isolate flex min-w-0 flex-1 flex-col">
-              <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 -z-10 h-72 bg-[radial-gradient(ellipse_at_top,rgba(255,128,80,0.07),transparent_65%)]" />
-              <div className="mx-auto flex w-full max-w-[100rem] min-w-0 flex-1 flex-col gap-6 px-4 py-6 sm:px-6 lg:px-8">
-                {staffStatus && staffStatus !== "active" && (
-                  <Alert variant="destructive" role="alert">
-                    <ShieldOff aria-hidden="true" />
-                    <AlertTitle>Your staff record is {staffStatus}</AlertTitle>
-                    <AlertDescription>You can view records, but every action that changes them will be refused and recorded in the audit trail.</AlertDescription>
-                  </Alert>
-                )}
-                <Outlet />
+        <TooltipProvider>
+          <SidebarProvider defaultOpen={!settings.sidebarCollapsed} data-reduced-motion={settings.reducedMotion || undefined}>
+            <DashboardSidebar portal={portal} />
+            <SidebarInset id="main-content" tabIndex={-1} className="min-w-0 outline-none">
+              <div
+                aria-hidden="true"
+                className={`pointer-events-none fixed inset-x-0 top-0 z-50 h-0.5 origin-left bg-gradient-to-r from-primary to-violet transition-opacity ${navigation.state === "loading" ? "animate-pulse opacity-100" : "opacity-0"}`}
+              />
+              <DashboardHeader portal={portal} />
+              <div className="relative isolate flex min-w-0 flex-1 flex-col">
+                <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 -z-10 h-72 bg-[radial-gradient(ellipse_at_top,rgba(255,128,80,0.07),transparent_65%)]" />
+                <div className="mx-auto flex w-full max-w-[100rem] min-w-0 flex-1 flex-col gap-6 px-4 py-6 sm:px-6 lg:px-8">
+                  {staffStatus && staffStatus !== "active" && (
+                    <Alert variant="destructive" role="alert">
+                      <ShieldOff aria-hidden="true" />
+                      <AlertTitle>Your staff record is {staffStatus}</AlertTitle>
+                      <AlertDescription>You can view records, but every action that changes them will be refused and recorded in the audit trail.</AlertDescription>
+                    </Alert>
+                  )}
+                  <Outlet />
+                </div>
               </div>
-            </div>
-          </SidebarInset>
-        </SidebarProvider>
+            </SidebarInset>
+          </SidebarProvider>
+        </TooltipProvider>
       </Toaster>
     </PortalContext.Provider>
   )

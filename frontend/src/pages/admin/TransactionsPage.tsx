@@ -295,7 +295,7 @@ function TransactionDetails({ data, tx }: { data: BankingDataset; tx: Transactio
       </section>
       <DemoNotice title="Immutable record">
         <span className="inline-flex items-center gap-1.5">
-          <Lock aria-hidden="true" className="size-3.5" /> Transactions cannot be edited or deleted here. Approval decisions are made in the Bank Officer portal (Phase 4).
+          <Lock aria-hidden="true" className="size-3.5" /> Transactions cannot be edited or deleted here. Approval decisions are made in the Bank Officer portal.
         </span>
       </DemoNotice>
     </div>

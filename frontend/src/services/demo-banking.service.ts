@@ -30,6 +30,7 @@ import {
 } from "@/lib/banking-rules"
 import { batchTotals, collectorOwnedIds, collectorSeesNotification, customerSeesNotification, isNotificationFor, loanPosition, scopeDatasetForCollector, scopeDatasetForCustomer } from "@/lib/banking-selectors"
 import {
+  assignmentReviewState,
   assignmentWorkBlocker,
   batchActionState,
   correctionBlocker,
@@ -2214,6 +2215,56 @@ export const demoBankingService: BankingService = {
       const updated: FieldAssignment = { ...assignment, notes: [...assignment.notes, { id: `${id}-N${assignment.notes.length + 1}`, authorId: actor.id, at: Date.now(), text: text(noteText) }] }
       next.assignments = replace(next.assignments, updated)
       addAudit(next, actor, corr, "assignment.note_added", "assignment", id, `Added a supervisor note to ${id}. The visit status was not changed.`)
+      return updated
+    })
+  },
+
+  async reviewAssignment(id, decision, reviewNote) {
+    await delay()
+    const check = authorize("verification", "review")
+    if (!check.ok) return check
+    const { actor, data } = check
+    const assignment = data.assignments.find((a) => a.id === id)
+    if (!assignment) return fail("not_found", "Assignment not found.")
+    if (decision !== "complete" && decision !== "follow_up") return fail("validation_error", "Choose a review decision.")
+    if (!required(reviewNote, 10) || text(reviewNote).length > 500) return fail("validation_error", "Give review notes of 10–500 characters.", { note: "Give review notes of 10–500 characters." })
+    const now = Date.now()
+    const { blocker, canComplete } = assignmentReviewState(data, assignment, now)
+    if (blocker) return refuse(data, actor, "assignment.review", "assignment", id, "invalid_transition", blocker)
+    if (decision === "complete" && !canComplete) {
+      return refuse(data, actor, "assignment.review", "assignment", id, "invalid_transition", "A collection visit without an approved collection cannot be completed. Return it for follow-up instead.")
+    }
+    const to = decision === "complete" ? "completed" : "in_progress"
+    return atomically(data, actor, "assignment.review", "assignment", id, (next, corr) => {
+      if (!canTransitionAssignment("submitted", to)) throw new Error(`invalid assignment transition submitted → ${to}`)
+      const label = decision === "complete" ? "Review: completed" : "Review: returned for follow-up"
+      const updated: FieldAssignment = {
+        ...assignment,
+        status: to,
+        updatedAt: now,
+        notes: [...assignment.notes, { id: `${id}-N${assignment.notes.length + 1}`, authorId: actor.id, at: now, text: `${label}. ${text(reviewNote)}` }],
+      }
+      next.assignments = replace(next.assignments, updated)
+      const rejected = next.transactions.filter((t) => assignment.transactionIds.includes(t.id) && t.status === "rejected").map((t) => t.id)
+      addAudit(
+        next,
+        actor,
+        corr,
+        decision === "complete" ? "assignment.completed" : "assignment.returned",
+        "assignment",
+        id,
+        `${decision === "complete" ? "Completed" : "Returned for follow-up"} field visit ${id} after review. Notes: ${text(reviewNote)}${rejected.length ? ` Rejected collections ${rejected.join(", ")} stay rejected; no balance was affected.` : " No money was recorded."}`,
+        { before: { status: "submitted" }, after: { status: to, reviewer: actor.id } }
+      )
+      notifyCollector(next, assignment.collectorId, {
+        category: "assignment",
+        title: decision === "complete" ? "Field visit completed" : "Follow-up required",
+        message: `${id} was ${decision === "complete" ? "completed" : "returned for follow-up"} by ${actor.displayName}: ${text(reviewNote)}`,
+        link: `/admin/assignments?view=${id}`,
+      })
+      if (decision === "follow_up") {
+        addNotification(next, { category: "assignment", title: "Field visit returned for follow-up", message: `${id}: ${text(reviewNote)} It can be revisited, reassigned or cancelled.`, link: `/admin/assignments?view=${id}`, audience: ["administrator"] })
+      }
       return updated
     })
   },

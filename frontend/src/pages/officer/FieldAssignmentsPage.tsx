@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react"
-import { CalendarClock, CircleCheck, ClipboardList, Flag, MapPinned, MessageSquarePlus, TriangleAlert } from "lucide-react"
+import { CalendarClock, CircleCheck, ClipboardList, Flag, MapPinned, MessageSquarePlus, RotateCcw, TriangleAlert } from "lucide-react"
 import { Link } from "react-router"
 
 import { ConfirmDialog } from "@/components/dashboard/ConfirmDialog"
@@ -20,7 +20,8 @@ import { Spinner } from "@/components/ui/spinner"
 import { useBankingAction } from "@/hooks/use-banking-action"
 import { useNow } from "@/hooks/use-now"
 import { useViewParam } from "@/hooks/use-view-param"
-import { ASSIGNMENT_PRIORITY, ASSIGNMENT_PURPOSE, ASSIGNMENT_STATUS, optionsOf, TRANSACTION_STATUS } from "@/lib/banking-labels"
+import { ASSIGNMENT_PRIORITY, ASSIGNMENT_PURPOSE, ASSIGNMENT_STATUS, optionsOf, TRANSACTION_STATUS, VISIT_OUTCOME } from "@/lib/banking-labels"
+import { assignmentReviewState } from "@/lib/banking-workflow"
 import { pesewasToDecimal } from "@/lib/banking-rules"
 import { activeCollectors, assignmentStatus, collectorName, customerName, getIndex, userName } from "@/lib/banking-selectors"
 import { formatDate, formatDateTime, formatGhs } from "@/lib/format"
@@ -86,12 +87,12 @@ export function FieldAssignmentsPage() {
     <>
       <PageHeader
         title="Field Assignments"
-        description="Supervise scheduled visits: monitor overdue and submitted work, review linked collections, add supervisor notes and escalate issues. Scheduling and reassignment stay with administrators; visits are recorded by collectors."
+        description="Supervise scheduled visits: monitor overdue work, review submitted visit outcomes and linked collections, add supervisor notes and escalate issues. Scheduling and reassignment stay with administrators; visits are recorded by collectors."
       />
       <StatGrid>
         <StatCard icon={MapPinned} label="Open visits" value={all.filter((r) => OPEN.includes(r.status)).length} hint={`${count("assigned")} assigned · ${count("in_progress")} in progress`} />
         <StatCard icon={TriangleAlert} accent="warning" label="Overdue" value={count("overdue")} hint="Scheduled day passed without a visit" />
-        <StatCard icon={ClipboardList} accent="info" label="Submitted for review" value={count("submitted")} hint="Linked collections await verification" />
+        <StatCard icon={ClipboardList} accent="info" label="Submitted for review" value={count("submitted")} hint="Visit outcomes and collections awaiting review" />
         <StatCard icon={CircleCheck} accent="success" label="Completed" value={count("completed")} />
       </StatGrid>
       <QueueTabs
@@ -148,18 +149,21 @@ export function FieldAssignmentsPage() {
           )
         }
       >
-        {viewing ? <AssignmentDetails key={viewing.assignment.id} data={data} row={viewing} /> : <RecordNotFound label="Field visit" />}
+        {viewing ? <AssignmentDetails key={viewing.assignment.id} data={data} row={viewing} now={now} /> : <RecordNotFound label="Field visit" />}
       </DetailSheet>
     </>
   )
 }
 
-function AssignmentDetails({ data, row }: { data: BankingDataset; row: Row }) {
+function AssignmentDetails({ data, row, now }: { data: BankingDataset; row: Row; now: number }) {
   const { assignment: a, status } = row
   const { pending, run } = useBankingAction()
   const [note, setNote] = useState("")
   const [noteError, setNoteError] = useState<string | undefined>()
   const [escalating, setEscalating] = useState(false)
+  const [reviewing, setReviewing] = useState<"complete" | "follow_up" | null>(null)
+  const review = status === "submitted" ? assignmentReviewState(data, a, now) : null
+  const visits = data.visits.filter((v) => v.assignmentId === a.id).sort((x, y) => y.visitedAt - x.visitedAt)
   const linked = a.transactionIds.map((id) => getIndex(data).txById.get(id)).filter((t) => t !== undefined)
   const openException = data.exceptions.find((e) => e.entityId === a.id && e.status !== "resolved")
   const closed = status === "completed" || status === "cancelled"
@@ -184,7 +188,26 @@ function AssignmentDetails({ data, row }: { data: BankingDataset; row: Row }) {
               Open exception {openException.id}
             </Link>
           )}
-          <p className="w-full text-xs text-muted-foreground">Officers cannot complete, cancel or reassign visits. A visit completes only when its submitted collections are approved.</p>
+          {review && !review.blocker && (
+            <>
+              {review.canComplete && (
+                <Button onClick={() => setReviewing("complete")}>
+                  <CircleCheck aria-hidden="true" /> Complete visit
+                </Button>
+              )}
+              <Button variant="secondary" onClick={() => setReviewing("follow_up")}>
+                <RotateCcw aria-hidden="true" /> Return for follow-up
+              </Button>
+            </>
+          )}
+          <p className="w-full text-xs text-muted-foreground">
+            {review?.blocker ??
+              (review
+                ? review.canComplete
+                  ? "Review the recorded outcome below, then complete the visit or return it for follow-up."
+                  : "No collection on this visit was approved, so it cannot be completed. Return it for follow-up; administrators may then reassign or cancel it."
+                : "Officers cannot cancel or reassign visits. Collection visits complete when their submitted collections are approved.")}
+          </p>
         </div>
       )}
       <DetailList
@@ -200,9 +223,21 @@ function AssignmentDetails({ data, row }: { data: BankingDataset; row: Row }) {
         ]}
       />
       <section>
+        <h3 className="mb-2 text-sm font-semibold">Recorded visits ({visits.length})</h3>
+        <SimpleList
+          empty="No visit outcome recorded yet."
+          items={visits.map((v) => ({
+            key: v.id,
+            primary: <span className="text-sm whitespace-normal">{v.notes || "No notes recorded."}</span>,
+            secondary: `${v.id} · ${formatDateTime(v.visitedAt)}${v.followUpOn ? ` · follow-up ${formatDate(v.followUpOn)}` : ""}`,
+            trailing: <StatusBadge status={VISIT_OUTCOME[v.outcome]} />,
+          }))}
+        />
+      </section>
+      <section>
         <h3 className="mb-2 text-sm font-semibold">Submitted collections ({linked.length})</h3>
         <SimpleList
-          empty="Nothing submitted for this visit yet. Collectors record visits in their portal (Phase 5)."
+          empty="No collection submitted for this visit."
           items={linked.map((t) => ({
             key: t.id,
             primary: <span className="font-mono text-xs text-primary">{t.id}</span>,
@@ -249,6 +284,20 @@ function AssignmentDetails({ data, row }: { data: BankingDataset; row: Row }) {
         reasonLabel="What is unresolved"
         minReason={10}
         onConfirm={async (reason) => (await run((s) => s.escalateAssignment(a.id, reason), `${a.id} escalated`)).ok}
+      />
+      <ConfirmDialog
+        open={reviewing !== null}
+        onOpenChange={(open) => !open && setReviewing(null)}
+        title={reviewing === "complete" ? `Complete ${a.id}?` : `Return ${a.id} for follow-up?`}
+        description={
+          reviewing === "complete"
+            ? "Confirms the visit purpose was satisfied. No money is recorded; the review is audited and the collector is notified."
+            : "The visit returns to in progress so the collector can revisit it, or an administrator can reassign or cancel it. Rejected collections stay rejected."
+        }
+        confirmLabel={reviewing === "complete" ? "Complete visit" : "Return for follow-up"}
+        reasonLabel="Review notes"
+        minReason={10}
+        onConfirm={async (note) => (await run((s) => s.reviewAssignment(a.id, reviewing ?? "follow_up", note), reviewing === "complete" ? `${a.id} completed` : `${a.id} returned for follow-up`)).ok}
       />
     </div>
   )

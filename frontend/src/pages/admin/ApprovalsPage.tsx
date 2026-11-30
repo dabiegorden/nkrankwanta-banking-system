@@ -93,7 +93,7 @@ export function ApprovalsPage() {
     <>
       <PageHeader
         title="Pending Approvals"
-        description="Everything awaiting an independent decision. Administrators route and escalate items; approvals and rejections are made by bank officers who did not submit the item (Phase 4)."
+        description="Everything awaiting an independent decision. Administrators route and escalate items; approvals and rejections are made by bank officers who did not submit the item."
       />
       <StatGrid>
         <StatCard icon={ClipboardCheck} label="Awaiting decision" value={all.length} hint={CATEGORY_OPTIONS.map((c) => `${all.filter((p) => p.itemType === c.value).length} ${c.label.toLowerCase()}`).join(" · ")} />

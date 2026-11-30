@@ -258,7 +258,8 @@ export const ASSIGNMENT_TRANSITIONS: Record<AssignmentStatus, readonly Assignmen
   assigned: ["in_progress", "cancelled"],
   in_progress: ["submitted", "cancelled"],
   overdue: ["in_progress", "submitted", "cancelled"],
-  submitted: ["completed"],
+  // A reviewing officer completes the visit, or returns it for follow-up (in progress) so it can be revisited or reassigned.
+  submitted: ["completed", "in_progress"],
   completed: [],
   cancelled: [],
 }

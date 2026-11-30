@@ -62,6 +62,7 @@ const unconnectedBankingService: BankingService = {
   submitCollectionDeclaration: unavailable,
   addAssignmentNote: unavailable,
   escalateAssignment: unavailable,
+  reviewAssignment: unavailable,
   assignException: unavailable,
   claimException: unavailable,
   addExceptionNote: unavailable,
