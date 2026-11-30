@@ -2,6 +2,7 @@ import { FlaskConical } from "lucide-react"
 import { Link, useLocation } from "react-router"
 
 import { GlobalSearch } from "@/components/dashboard/GlobalSearch"
+import { IS_DEMO } from "@/src/services/app-mode"
 import { NotificationBell } from "@/components/dashboard/NotificationBell"
 import { findNavItem, type PortalConfig } from "@/components/dashboard/portal"
 import { UserMenu } from "@/components/dashboard/UserMenu"
@@ -56,10 +57,12 @@ export function DashboardHeader({ portal }: { portal: PortalConfig }) {
       </Breadcrumb>
 
       <div className="flex min-w-0 flex-1 justify-center px-1 xl:px-4">
-        <GlobalSearch portal={portal} />
+        {/* Search and notifications cover demo banking records only. */}
+        {IS_DEMO && <GlobalSearch portal={portal} />}
       </div>
 
       <div className="flex shrink-0 items-center gap-1 sm:gap-2">
+        {IS_DEMO && (
         <Tooltip>
           <TooltipTrigger
             render={
@@ -71,7 +74,8 @@ export function DashboardHeader({ portal }: { portal: PortalConfig }) {
           </TooltipTrigger>
           <TooltipContent>Fictional records stored in this browser. No backend or database is connected.</TooltipContent>
         </Tooltip>
-        <NotificationBell portal={portal} />
+        )}
+        {IS_DEMO && <NotificationBell portal={portal} />}
         <UserMenu portal={portal} />
       </div>
     </header>

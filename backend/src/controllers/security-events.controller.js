@@ -1,8 +1,8 @@
 import { sendOk } from "../libs/api-response.js";
-import { listRecentAuthEvents } from "../services/audit.service.js";
+import { listAuthEvents } from "../services/audit.service.js";
 
-/** Administrator-only view of recent authentication security events. */
+/** Administrator-only view of authentication security events (paged, filterable). */
 export async function listSecurityEvents(req, res) {
-  const events = await listRecentAuthEvents(req.valid.query.limit);
-  return sendOk(res, { events });
+  const { limit, offset, outcome, category, actorUserId } = req.valid.query;
+  return sendOk(res, await listAuthEvents({ limit, offset, outcome, category, actorUserId }));
 }

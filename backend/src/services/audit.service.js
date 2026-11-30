@@ -1,6 +1,7 @@
-import { desc } from "drizzle-orm";
+import { and, desc, eq, like } from "drizzle-orm";
 import { db } from "../config/db.js";
 import { authAuditEvent } from "../models/audit.schema.js";
+import { user } from "../models/auth.schema.js";
 
 export const CLIENT_IP_HEADER = "x-nkb-client-ip";
 export const REQUEST_ID_HEADER = "x-request-id";
@@ -47,19 +48,33 @@ export async function recordAuthEvent({ event, outcome, actorUserId, headers, me
   }
 }
 
-export async function listRecentAuthEvents(limit) {
-  return db
+/**
+ * Pages through authentication security events, newest first, with optional
+ * filters. Returns `hasMore` instead of a full count on the append-only log.
+ */
+export async function listAuthEvents({ limit, offset = 0, actorUserId, outcome, category }) {
+  const filters = [];
+  if (actorUserId) filters.push(eq(authAuditEvent.actorUserId, actorUserId));
+  if (outcome) filters.push(eq(authAuditEvent.outcome, outcome));
+  if (category) filters.push(like(authAuditEvent.event, `${category}.%`));
+  const rows = await db
     .select({
       id: authAuditEvent.id,
       event: authAuditEvent.event,
       outcome: authAuditEvent.outcome,
       actorUserId: authAuditEvent.actorUserId,
+      actorName: user.name,
+      actorRole: user.role,
       requestId: authAuditEvent.requestId,
       ipAddress: authAuditEvent.ipAddress,
       metadata: authAuditEvent.metadata,
       createdAt: authAuditEvent.createdAt,
     })
     .from(authAuditEvent)
-    .orderBy(desc(authAuditEvent.createdAt))
-    .limit(limit);
+    .leftJoin(user, eq(user.id, authAuditEvent.actorUserId))
+    .where(filters.length ? and(...filters) : undefined)
+    .orderBy(desc(authAuditEvent.createdAt), desc(authAuditEvent.id))
+    .limit(limit + 1)
+    .offset(offset);
+  return { events: rows.slice(0, limit), hasMore: rows.length > limit };
 }

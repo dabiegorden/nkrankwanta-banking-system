@@ -88,6 +88,22 @@ export const emailTemplates = {
     }),
   }),
 
+  // Onboarding never carries a password or code: the user sets their own
+  // password through the recovery flow, which also verifies the address.
+  accountOnboarding: ({ name, username, roleLabel, setupUrl }) => ({
+    subject: `${BRAND}: your portal account is ready`,
+    ...layout({
+      heading: `Welcome, ${name}`,
+      intro: `An administrator has created a ${roleLabel} account for you. To activate it, open ${setupUrl}, enter this email address and follow the steps to set your own password. A one-time code will be emailed to you.`,
+      rows: [
+        ["Username", username],
+        ["Role", roleLabel],
+        ["Set up at", setupUrl],
+      ],
+      outro: "After setting your password, sign in and set up an authenticator app; two-factor authentication is mandatory. The bank will never ask for your password, codes or backup codes.",
+    }),
+  }),
+
   loginAlert: (details) => ({
     subject: `${BRAND}: new sign-in to your account`,
     ...layout({

@@ -23,15 +23,35 @@ export const securityHeaders = helmet();
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
+const originOf = (value) => {
+  try {
+    return new URL(value).origin;
+  } catch {
+    return null;
+  }
+};
+
 /**
- * Defence in depth alongside Better Auth's CSRF/origin checks: browsers always
- * send Origin on cross-origin state-changing requests, so any such request
- * from an origin outside the allowlist is refused (e.g. login CSRF). Clients
- * that send no Origin (Postman, server-to-server) are unaffected.
+ * CSRF/origin protection for every state-changing /api request (Better Auth
+ * endpoints, sign-out and the application API), mirroring Better Auth's own
+ * native check and independent of its test-mode relaxation:
+ * - any Origin (or, without one, Referer) must be on the allowlist;
+ * - a request carrying cookies must prove a trusted Origin/Referer, so a
+ *   browser cannot be made to send credentials from an unknown context;
+ * - cookie-less clients that send neither (Postman, server-to-server) pass.
  */
 export function rejectUntrustedOrigin(req, res, next) {
+  if (SAFE_METHODS.has(req.method)) return next();
   const origin = req.headers.origin;
-  if (SAFE_METHODS.has(req.method) || !origin || config.allowedOrigins.includes(origin)) return next();
+  const source = origin && origin !== "null" ? origin : req.headers.referer ? originOf(req.headers.referer) : null;
+  const hasCookies = Boolean(req.headers.cookie);
+  const crossSite = req.headers["sec-fetch-site"] === "cross-site";
+
+  if (source) {
+    if (config.allowedOrigins.includes(source)) return next();
+  } else if (!hasCookies && !crossSite && origin !== "null") {
+    return next();
+  }
   return sendError(res, 403, "INVALID_ORIGIN", "Requests from this origin are not allowed.");
 }
 

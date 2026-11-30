@@ -5,6 +5,7 @@ import { Link } from "react-router"
 import { AuthVisual, type AuthVisualVariant } from "@/components/auth/AuthVisual"
 import { BrandLogo } from "@/components/BrandLogo"
 import { useDocumentTitle } from "@/hooks/use-document-title"
+import { IS_DEMO } from "@/src/services/app-mode"
 
 type AuthLayoutProps = {
   /** Document title for the page, without the site name. */
@@ -72,8 +73,9 @@ export function AuthLayout({ title, variant, children }: AuthLayoutProps) {
           <p className="mx-auto flex max-w-md items-start justify-center gap-2 text-center text-xs leading-relaxed text-muted-foreground">
             <FlaskConical aria-hidden="true" className="mt-px size-3.5 shrink-0 text-violet-soft" />
             <span>
-              Academic prototype · Sign-in, recovery and sessions on these pages are simulated
-              in your browser and are not production security controls.
+              {IS_DEMO
+                ? "Academic prototype · Sign-in, recovery and sessions on these pages are simulated in your browser and are not production security controls."
+                : "Academic prototype · Not a licensed core-banking system. Never share your password, verification codes or backup codes."}
             </span>
           </p>
         </footer>

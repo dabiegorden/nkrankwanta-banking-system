@@ -1,4 +1,5 @@
 import { fromNodeHeaders } from "better-auth/node";
+import { config } from "../config/env.js";
 import { auth } from "../libs/auth.js";
 import { AppError } from "../libs/api-response.js";
 import { recordAuthEvent } from "../services/audit.service.js";
@@ -61,6 +62,20 @@ export const requireRole = (...roles) =>
     }
     next();
   };
+
+/**
+ * Step-up for sensitive administrative actions: the session must come from a
+ * recent sign-in (password + authenticator). Older sessions are asked to sign
+ * in again rather than being silently trusted.
+ */
+export async function requireRecentAuth(req, _res, next) {
+  const createdAt = new Date(req.auth?.session.createdAt ?? 0).getTime();
+  if (Date.now() - createdAt > config.auth.recentAuthMaxAge * 1000) {
+    await deny(req, "REAUTHENTICATION_REQUIRED");
+    return next(new AppError(403, "REAUTHENTICATION_REQUIRED", "For your security, sign in again to confirm this action."));
+  }
+  next();
+}
 
 /** Full protection chain for application endpoints. */
 export const protect = (...roles) => [

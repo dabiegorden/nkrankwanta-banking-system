@@ -10,14 +10,20 @@ import { useAuthStore } from "@/src/stores/authStore"
 
 export function AccessDeniedPage() {
   const role = useAuthStore((state) => (state.status === "authenticated" ? state.user?.role : null))
+  const restricted = useAuthStore((state) => state.status === "restricted")
+  const clearSession = useAuthStore((state) => state.clearSession)
 
   return (
     <AuthLayout title="Access Denied" variant="access">
       <AuthHeading
         icon={ShieldAlert}
         tone="destructive"
-        title="Access Denied"
-        description="You do not have permission to access this section of the management system."
+        title={restricted ? "Account Restricted" : "Access Denied"}
+        description={
+          restricted
+            ? "This account is not active, so it cannot access the management system. Contact the bank administrator."
+            : "You do not have permission to access this section of the management system."
+        }
       />
 
       <div className="mt-8 flex flex-col gap-3">
@@ -27,7 +33,7 @@ export function AccessDeniedPage() {
             <ArrowRight data-icon="inline-end" aria-hidden="true" />
           </Link>
         ) : (
-          <Link to="/login" className={cn(buttonVariants({ size: "xl" }), "w-full")}>
+          <Link to="/login" onClick={() => restricted && clearSession()} className={cn(buttonVariants({ size: "xl" }), "w-full")}>
             Sign In
             <ArrowRight data-icon="inline-end" aria-hidden="true" />
           </Link>

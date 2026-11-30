@@ -23,13 +23,13 @@ import { Spinner } from "@/components/ui/spinner"
 import { useNow } from "@/hooks/use-now"
 import { cn } from "@/lib/utils"
 import { useAuthStore } from "@/src/stores/authStore"
-import { useBankingData } from "@/src/stores/bankingStore"
+import { useBankingStore } from "@/src/stores/bankingStore"
 import type { BankingDataset } from "@/src/types/banking.types"
 
 /** Role-specific navigation built on the official shadcn sidebar. */
 export function DashboardSidebar({ portal }: { portal: PortalConfig }) {
   const { pathname } = useLocation()
-  const data = useBankingData()
+  const data = useBankingStore((state) => state.data)
   const now = useNow()
   const userId = useAuthStore((state) => state.user?.id ?? "")
   const signOut = useAuthStore((state) => state.signOut)
@@ -108,9 +108,9 @@ export function DashboardSidebar({ portal }: { portal: PortalConfig }) {
 const noSubscription = () => () => {}
 
 /** One navigation link with its optional live count badge. */
-function NavItemRow({ item, active, data, now, userId, onNavigate }: { item: NavItem; active: boolean; data: BankingDataset; now: number; userId: string; onNavigate: () => void }) {
+function NavItemRow({ item, active, data, now, userId, onNavigate }: { item: NavItem; active: boolean; data: BankingDataset | null; now: number; userId: string; onNavigate: () => void }) {
   const live = useSyncExternalStore(item.liveBadge?.subscribe ?? noSubscription, () => item.liveBadge?.getCount(userId) ?? 0)
-  const dataCount = item.badge?.(data, now, userId) ?? null
+  const dataCount = (data && item.badge?.(data, now, userId)) ?? null
   const count = item.liveBadge ? live || null : dataCount
   return (
     <SidebarMenuItem>

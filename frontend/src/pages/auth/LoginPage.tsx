@@ -1,6 +1,6 @@
 import { useRef, useState, type FormEvent } from "react"
-import { ArrowRight, ChevronDown, CircleAlert } from "lucide-react"
-import { Link } from "react-router"
+import { ArrowRight, ChevronDown, CircleAlert, Info } from "lucide-react"
+import { Link, useNavigate } from "react-router"
 
 import { AuthHeading } from "@/components/auth/AuthHeading"
 import { DemoAccountSelector } from "@/components/auth/DemoAccountSelector"
@@ -16,14 +16,27 @@ import { ROLE_CONFIG } from "@/lib/roles"
 import { AuthLayout } from "@/src/layouts/AuthLayout"
 import { DEMO_AUTH_ENABLED } from "@/src/services/auth.service"
 import type { DemoAccount } from "@/src/services/demo-auth.service"
-import { useAuthStore } from "@/src/stores/authStore"
+import { useAuthStore, type AuthNotice } from "@/src/stores/authStore"
 import type { UserRole } from "@/src/types/auth.types"
 
 type FieldErrors = { identifier?: string; password?: string }
 
+const NOTICES: Record<AuthNotice, { title: string; body: string; warn: boolean }> = {
+  sign_out_unconfirmed: {
+    title: "Sign-out could not be confirmed",
+    body: "You were signed out on this device, but the server could not be reached to end the session. Sign in and sign out again, or ask an administrator to revoke your sessions.",
+    warn: true,
+  },
+  email_verified: { title: "Email address verified", body: "Sign in again to continue with authenticator setup.", warn: false },
+  challenge_cancelled: { title: "Verification cancelled", body: "Sign in again when you are ready.", warn: false },
+}
+
 export function LoginPage() {
   const signIn = useAuthStore((state) => state.signIn)
   const isLoading = useAuthStore((state) => state.isLoading)
+  const notice = useAuthStore((state) => state.notice)
+  const setNotice = useAuthStore((state) => state.setNotice)
+  const navigate = useNavigate()
 
   const [identifier, setIdentifier] = useState("")
   const [password, setPassword] = useState("")
@@ -57,6 +70,7 @@ export function LoginPage() {
     if (!password) errors.password = "Enter your password."
     setFieldErrors(errors)
     setFormError(null)
+    setNotice(null)
 
     if (errors.identifier) return identifierRef.current?.focus()
     if (errors.password) return passwordRef.current?.focus()
@@ -65,13 +79,18 @@ export function LoginPage() {
       { identifier: trimmedIdentifier, password },
       { remember }
     )
-    // On success PublicOnlyRoute redirects to the user's own portal.
+    // A full session is redirected by PublicOnlyRoute; enrollment-only
+    // sessions continue to authenticator setup. Other steps are explicit.
     if (!result.ok) {
       setFormError(result.error.message)
       setPassword("")
       setDemoRole(null)
       passwordRef.current?.focus()
+      return
     }
+    setPassword("")
+    if (result.data.next === "two_factor_challenge") navigate("/two-factor", { replace: true })
+    else if (result.data.next === "verify_email") navigate("/verify-email", { replace: true })
   }
 
   return (
@@ -83,6 +102,17 @@ export function LoginPage() {
 
       <form noValidate onSubmit={handleSubmit} aria-busy={isLoading} className="mt-7">
         <FieldGroup className="gap-4">
+          {notice && !formError && (
+            <Alert
+              role={NOTICES[notice].warn ? "alert" : "status"}
+              className={NOTICES[notice].warn ? "border-warning/40 bg-warning/10 text-warning" : "border-success/40 bg-success/10"}
+            >
+              <Info aria-hidden="true" />
+              <AlertTitle>{NOTICES[notice].title}</AlertTitle>
+              <AlertDescription>{NOTICES[notice].body}</AlertDescription>
+            </Alert>
+          )}
+
           {formError && (
             <Alert variant="destructive" className="border-destructive/40 bg-destructive/10">
               <CircleAlert aria-hidden="true" />
@@ -102,7 +132,7 @@ export function LoginPage() {
               autoComplete="username"
               autoCapitalize="none"
               spellCheck={false}
-              placeholder="e.g. officer@example.com"
+              placeholder={DEMO_AUTH_ENABLED ? "e.g. officer@example.com" : "Your username or email address"}
               value={identifier}
               onChange={(event) => setIdentifier(event.target.value)}
               aria-invalid={!!fieldErrors.identifier || undefined}
@@ -136,6 +166,7 @@ export function LoginPage() {
             <FieldError id="password-error">{fieldErrors.password}</FieldError>
           </Field>
 
+          {DEMO_AUTH_ENABLED && (
           <Field orientation="horizontal" className="gap-2.5">
             <Checkbox
               id="remember"
@@ -147,6 +178,7 @@ export function LoginPage() {
               Remember demo session on this device
             </FieldLabel>
           </Field>
+          )}
 
           <Button ref={submitRef} type="submit" size="xl" disabled={isLoading} className="mt-1 w-full">
             {isLoading ? (

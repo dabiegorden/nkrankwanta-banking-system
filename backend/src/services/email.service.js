@@ -8,6 +8,7 @@ const DEDUPE_TTL_MS = 10 * 60 * 1000;
 const resend = config.email.transport === "resend" ? new Resend(config.email.apiKey) : null;
 const recentKeys = new Map();
 const captured = [];
+let failNextCapture = false;
 
 const maskEmail = (email) => {
   const [local = "", domain = ""] = String(email).split("@");
@@ -46,6 +47,11 @@ export async function sendTemplatedEmail({ to, template, data, idempotencyKey })
   const message = render(data);
 
   if (config.email.transport === "capture") {
+    if (failNextCapture) {
+      failNextCapture = false;
+      if (idempotencyKey) recentKeys.delete(idempotencyKey);
+      return { status: "failed", reason: "simulated_provider_error" };
+    }
     captured.push({ to, template, subject: message.subject, text: message.text, data, at: new Date() });
     return { status: "captured" };
   }
@@ -77,5 +83,10 @@ export const emailOutbox = {
   clear: () => {
     captured.length = 0;
     recentKeys.clear();
+    failNextCapture = false;
+  },
+  /** Makes the next captured send report a provider rejection. */
+  failNext: () => {
+    failNextCapture = true;
   },
 };

@@ -4,7 +4,8 @@
 // in-memory capture transport, so no provider is contacted.
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
-import { createHmac, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
+import { Client, setBaseUrl, totpFromUri, wrongCode } from "./helpers.js";
 
 process.env.NODE_ENV = "test";
 process.env.SMS_ENABLED = "false";
@@ -42,67 +43,10 @@ for (const level of ["log", "info", "warn", "error"]) {
 }
 
 let server;
-let base;
 const ids = {};
 
 // --- helpers --------------------------------------------------------------
 
-class Client {
-  jar = new Map();
-  async req(method, path, body, { origin = ORIGIN, headers = {} } = {}) {
-    const cookie = [...this.jar].map(([k, v]) => `${k}=${v}`).join("; ");
-    const res = await fetch(base + path, {
-      method,
-      headers: {
-        ...(origin ? { Origin: origin } : {}),
-        ...(cookie ? { Cookie: cookie } : {}),
-        ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
-        ...headers,
-      },
-      body: body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body),
-    });
-    const setCookies = res.headers.getSetCookie();
-    for (const raw of setCookies) {
-      const [pair] = raw.split(";");
-      const idx = pair.indexOf("=");
-      const name = pair.slice(0, idx);
-      const value = pair.slice(idx + 1);
-      if (!value || /max-age=0/i.test(raw)) this.jar.delete(name);
-      else this.jar.set(name, value);
-    }
-    const text = await res.text();
-    let json = null;
-    try { json = JSON.parse(text); } catch { /* non-JSON */ }
-    return { status: res.status, body: json, text, headers: res.headers, setCookies };
-  }
-  get = (p, o) => this.req("GET", p, undefined, o);
-  post = (p, b = {}, o) => this.req("POST", p, b, o);
-}
-
-function base32Decode(input) {
-  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
-  let bits = "";
-  for (const ch of input.replace(/=+$/, "").toUpperCase()) bits += alphabet.indexOf(ch).toString(2).padStart(5, "0");
-  const bytes = [];
-  for (let i = 0; i + 8 <= bits.length; i += 8) bytes.push(parseInt(bits.slice(i, i + 8), 2));
-  return Buffer.from(bytes);
-}
-
-/** RFC 6238 TOTP, as an authenticator app computes it from the otpauth URI. */
-function totpFromUri(uri) {
-  const url = new URL(uri);
-  const key = base32Decode(url.searchParams.get("secret"));
-  const digits = Number(url.searchParams.get("digits") ?? 6);
-  const period = Number(url.searchParams.get("period") ?? 30);
-  const algorithm = (url.searchParams.get("algorithm") ?? "SHA1").toLowerCase().replace("-", "");
-  const counter = Buffer.alloc(8);
-  counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 1000 / period)));
-  const h = createHmac(algorithm, key).update(counter).digest();
-  const offset = h[h.length - 1] & 15;
-  return String((h.readUInt32BE(offset) & 0x7fffffff) % 10 ** digits).padStart(digits, "0");
-}
-
-const wrongCode = (code) => (code === "000000" ? "111111" : "000000");
 const lastEmail = (to, template) => emailOutbox.all().filter((m) => m.to === to && m.template === template).at(-1);
 const setUser = (id, values) => db.update(schema.user).set(values).where(eq(schema.user.id, id));
 
@@ -121,7 +65,7 @@ async function enroll(client, user) {
 before(async () => {
   server = app.listen(0);
   await new Promise((resolve) => server.once("listening", resolve));
-  base = `http://127.0.0.1:${server.address().port}`;
+  setBaseUrl(`http://127.0.0.1:${server.address().port}`);
   for (const [key, user] of Object.entries(users)) {
     const result = await createProvisionedUser(user);
     assert.equal(result.status, "created", JSON.stringify(result));
@@ -429,9 +373,9 @@ test("origin and CORS policy", async () => {
   assert.equal(c.jar.size, 0);
   const evilWithCookie = await c.post("/api/auth/change-password", {}, { origin: "https://evil.example", headers: { Cookie: "nkb.session_token=x" } });
   assert.equal(evilWithCookie.status, 403);
-  const preflightBad = await fetch(`${base}/api/v1/me`, { method: "OPTIONS", headers: { Origin: "https://evil.example", "Access-Control-Request-Method": "GET" } });
+  const preflightBad = await fetch(`${Client.base}/api/v1/me`, { method: "OPTIONS", headers: { Origin: "https://evil.example", "Access-Control-Request-Method": "GET" } });
   assert.equal(preflightBad.headers.get("access-control-allow-origin"), null);
-  const preflightOk = await fetch(`${base}/api/v1/me`, { method: "OPTIONS", headers: { Origin: ORIGIN, "Access-Control-Request-Method": "GET" } });
+  const preflightOk = await fetch(`${Client.base}/api/v1/me`, { method: "OPTIONS", headers: { Origin: ORIGIN, "Access-Control-Request-Method": "GET" } });
   assert.equal(preflightOk.headers.get("access-control-allow-origin"), ORIGIN);
   assert.equal(preflightOk.headers.get("access-control-allow-credentials"), "true");
 });

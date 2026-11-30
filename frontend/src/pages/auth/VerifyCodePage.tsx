@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react"
+import { useState, type FormEvent } from "react"
 import { REGEXP_ONLY_DIGITS } from "input-otp"
 import { CircleAlert, Clock, RotateCw, ShieldCheck } from "lucide-react"
 import { Link, Navigate, useNavigate } from "react-router"
@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button"
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field"
 import { InputOTP, InputOTPGroup, InputOTPSlot } from "@/components/ui/input-otp"
 import { Spinner } from "@/components/ui/spinner"
+import { formatCountdown, useSecondClock } from "@/hooks/use-second-clock"
 import { cn } from "@/lib/utils"
 import { AuthLayout } from "@/src/layouts/AuthLayout"
 import { authService, DEMO_AUTH_ENABLED } from "@/src/services/auth.service"
@@ -18,23 +19,6 @@ import { DEMO_VERIFICATION_CODE } from "@/src/services/demo-auth.service"
 import type { AuthError, RecoveryStatus } from "@/src/types/auth.types"
 
 const CODE_LENGTH = 6
-
-function formatCountdown(ms: number): string {
-  const totalSeconds = Math.ceil(ms / 1000)
-  const minutes = Math.floor(totalSeconds / 60)
-  const seconds = totalSeconds % 60
-  return `${minutes}:${String(seconds).padStart(2, "0")}`
-}
-
-/** Current time, refreshed every second for countdowns. */
-function useNow(): number {
-  const [now, setNow] = useState(() => Date.now())
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 1000)
-    return () => window.clearInterval(timer)
-  }, [])
-  return now
-}
 
 export function VerifyCodePage() {
   const [status, setStatus] = useState<RecoveryStatus>(() => authService.getRecoveryStatus())
@@ -53,7 +37,7 @@ function VerifyCodeForm({
   onStatusChange: (status: RecoveryStatus) => void
 }) {
   const navigate = useNavigate()
-  const now = useNow()
+  const now = useSecondClock()
   const [code, setCode] = useState("")
   const [error, setError] = useState<AuthError | null>(null)
   const [pending, setPending] = useState<"verify" | "resend" | null>(null)
@@ -110,7 +94,7 @@ function VerifyCodeForm({
       <p className="mt-4 text-center text-sm text-muted-foreground">
         If an account is registered to{" "}
         <span className="font-medium text-foreground">{status.maskedEmail}</span>, a code has been
-        issued for it.
+        {DEMO_AUTH_ENABLED ? " issued for it." : " requested for it. Check your inbox and spam folder."}
       </p>
 
       <form noValidate onSubmit={handleVerify} aria-busy={busy} className="mt-6 flex flex-col gap-5">

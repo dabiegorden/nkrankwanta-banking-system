@@ -28,7 +28,7 @@ export function ResetSuccessPage() {
         description={
           DEMO_AUTH_ENABLED
             ? "Your demonstration password has been updated. You can now return to the sign-in page."
-            : "Your password has been updated. You can now return to the sign-in page."
+            : "Your password has been updated and every existing session has been signed out. Sign in with your new password; your authenticator code is still required."
         }
       />
 
