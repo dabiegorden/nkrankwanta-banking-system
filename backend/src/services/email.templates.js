@@ -1,0 +1,153 @@
+/**
+ * Centralised transactional email templates. Every interpolated value is
+ * HTML-escaped. Security alerts never contain passwords, codes or tokens;
+ * only the verification and recovery templates carry their short-lived code.
+ */
+
+const BRAND = "Nkrankwanta Community Bank";
+const PRODUCT = "Digital Banking Management Portal";
+
+const escapeHtml = (value) =>
+  String(value ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]);
+
+export const formatAccraTime = (date = new Date()) =>
+  new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Africa/Accra",
+    dateStyle: "full",
+    timeStyle: "short",
+  }).format(date) + " (GMT, Africa/Accra)";
+
+const UNAUTHORISED_ADVICE =
+  "If you did not perform this action, contact the bank's system administrator immediately and do not share your password, authenticator codes or backup codes with anyone.";
+
+function layout({ heading, intro, rows = [], code, outro }) {
+  const rowsHtml = rows
+    .map(
+      ([label, value]) =>
+        `<tr><td style="padding:6px 0;color:#5b6360;font-size:14px;width:140px;vertical-align:top">${escapeHtml(label)}</td><td style="padding:6px 0;color:#111614;font-size:14px">${escapeHtml(value)}</td></tr>`,
+    )
+    .join("");
+  const codeHtml = code
+    ? `<p style="margin:24px 0;text-align:center"><span style="display:inline-block;padding:14px 24px;border-radius:8px;background:#111614;color:#FF8050;font-size:28px;font-weight:700;letter-spacing:8px;font-family:Consolas,Menlo,monospace">${escapeHtml(code)}</span></p>`
+    : "";
+  const html = `<!doctype html><html lang="en"><body style="margin:0;padding:0;background:#f3f4f4;font-family:Inter,Segoe UI,Arial,sans-serif">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f3f4f4;padding:24px 12px"><tr><td align="center">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border-radius:12px;overflow:hidden;border:1px solid #e2e5e4">
+<tr><td style="background:#0D1110;padding:20px 28px"><p style="margin:0;color:#F8F9FA;font-size:18px;font-weight:700">${BRAND}</p><p style="margin:4px 0 0;color:#B5BCB9;font-size:12px">${PRODUCT}</p></td></tr>
+<tr><td style="padding:28px">
+<h1 style="margin:0 0 12px;font-size:20px;color:#111614">${escapeHtml(heading)}</h1>
+<p style="margin:0 0 12px;font-size:15px;line-height:1.55;color:#2a302d">${escapeHtml(intro)}</p>
+${codeHtml}
+${rowsHtml ? `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:16px 0;width:100%;border-top:1px solid #e2e5e4">${rowsHtml}</table>` : ""}
+<p style="margin:16px 0 0;font-size:14px;line-height:1.55;color:#5b6360">${escapeHtml(outro)}</p>
+</td></tr>
+<tr><td style="padding:16px 28px;background:#f8f9f9;color:#7a817e;font-size:12px;line-height:1.5">This is an automated security message from the ${BRAND} ${PRODUCT} (academic prototype). Please do not reply to this email.</td></tr>
+</table></td></tr></table></body></html>`;
+
+  const text = [
+    `${BRAND} - ${PRODUCT}`,
+    "",
+    heading,
+    "",
+    intro,
+    code ? `\nCode: ${code}\n` : "",
+    ...rows.map(([label, value]) => `${label}: ${value}`),
+    "",
+    outro,
+  ]
+    .filter((line) => line !== undefined)
+    .join("\n");
+
+  return { html, text };
+}
+
+const detailRows = ({ occurredAt, device, ipAddress }) => [
+  ["Date and time", formatAccraTime(occurredAt)],
+  ...(device ? [["Device", device]] : []),
+  ...(ipAddress ? [["IP address", ipAddress]] : []),
+];
+
+export const emailTemplates = {
+  emailVerification: ({ code, expiresInMinutes }) => ({
+    subject: `${BRAND}: verify your email address`,
+    ...layout({
+      heading: "Verify your email address",
+      intro: `Use this code to verify your email address. It expires in ${expiresInMinutes} minutes and can only be used once.`,
+      code,
+      outro: "If you did not try to sign in, you can ignore this email. Never share this code with anyone, including bank staff.",
+    }),
+  }),
+
+  passwordRecovery: ({ code, expiresInMinutes }) => ({
+    subject: `${BRAND}: password reset code`,
+    ...layout({
+      heading: "Reset your password",
+      intro: `We received a request to reset your password. Use this code to continue. It expires in ${expiresInMinutes} minutes and can only be used once.`,
+      code,
+      outro: "If you did not request a password reset, ignore this email; your password will not change. Never share this code with anyone.",
+    }),
+  }),
+
+  loginAlert: (details) => ({
+    subject: `${BRAND}: new sign-in to your account`,
+    ...layout({
+      heading: "New sign-in to your account",
+      intro: "Your account was signed in to after successful password and two-factor verification.",
+      rows: detailRows(details),
+      outro: UNAUTHORISED_ADVICE,
+    }),
+  }),
+
+  passwordChanged: (details) => ({
+    subject: `${BRAND}: your password was changed`,
+    ...layout({
+      heading: "Your password was changed",
+      intro: "The password for your account was changed. Your other active sessions have been signed out.",
+      rows: detailRows(details),
+      outro: UNAUTHORISED_ADVICE,
+    }),
+  }),
+
+  passwordResetCompleted: (details) => ({
+    subject: `${BRAND}: your password was reset`,
+    ...layout({
+      heading: "Your password was reset",
+      intro: "Your password was reset using a recovery code sent to this email address. All existing sessions have been signed out. Two-factor verification is still required to sign in.",
+      rows: detailRows(details),
+      outro: UNAUTHORISED_ADVICE,
+    }),
+  }),
+
+  twoFactorEnabled: (details) => ({
+    subject: `${BRAND}: two-factor authentication enabled`,
+    ...layout({
+      heading: "Two-factor authentication is now active",
+      intro: "An authenticator app was successfully linked to your account. You will need a code from it each time you sign in. Keep your backup codes somewhere safe and private.",
+      rows: detailRows(details),
+      outro: UNAUTHORISED_ADVICE,
+    }),
+  }),
+
+  securityChange: ({ description, ...details }) => ({
+    subject: `${BRAND}: important security change`,
+    ...layout({
+      heading: "Important security change",
+      intro: description,
+      rows: detailRows(details),
+      outro: UNAUTHORISED_ADVICE,
+    }),
+  }),
+};
+
+export const smsTemplates = {
+  loginAlert: ({ occurredAt }) =>
+    `NKB Security: New sign-in to your account on ${formatAccraTime(occurredAt)}. Not you? Contact the bank administrator immediately.`,
+  passwordResetCompleted: ({ occurredAt }) =>
+    `NKB Security: Your password was reset on ${formatAccraTime(occurredAt)}. Not you? Contact the bank administrator immediately.`,
+  passwordChanged: ({ occurredAt }) =>
+    `NKB Security: Your password was changed on ${formatAccraTime(occurredAt)}. Not you? Contact the bank administrator immediately.`,
+  twoFactorEnabled: ({ occurredAt }) =>
+    `NKB Security: Two-factor authentication was enabled on ${formatAccraTime(occurredAt)}. Not you? Contact the bank administrator.`,
+  securityChange: ({ occurredAt }) =>
+    `NKB Security: A security setting on your account changed on ${formatAccraTime(occurredAt)}. Not you? Contact the bank administrator.`,
+};
