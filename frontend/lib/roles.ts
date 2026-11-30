@@ -17,8 +17,6 @@ export type RoleConfig = {
   icon: LucideIcon
   accent: "primary" | "violet"
   description: string
-  /** Development phase in which the full dashboard is delivered. */
-  dashboardPhase: number
 }
 
 /** Single source of truth for role labels, destinations and descriptions. */
@@ -30,7 +28,6 @@ export const ROLE_CONFIG: Record<UserRole, RoleConfig> = {
     icon: ShieldCheck,
     accent: "primary",
     description: "Oversee users, records, reports and audit activity.",
-    dashboardPhase: 3,
   },
   bank_officer: {
     label: "Bank Officer",
@@ -39,7 +36,6 @@ export const ROLE_CONFIG: Record<UserRole, RoleConfig> = {
     icon: Landmark,
     accent: "violet",
     description: "Verify transactions, review accounts and reconcile collections.",
-    dashboardPhase: 4,
   },
   collector: {
     label: "Collector",
@@ -48,7 +44,6 @@ export const ROLE_CONFIG: Record<UserRole, RoleConfig> = {
     icon: Wallet,
     accent: "primary",
     description: "Record field visits and collections from assigned customers.",
-    dashboardPhase: 5,
   },
   customer: {
     label: "Customer",
@@ -57,7 +52,6 @@ export const ROLE_CONFIG: Record<UserRole, RoleConfig> = {
     icon: UserRound,
     accent: "violet",
     description: "View your own account, transactions and receipts.",
-    dashboardPhase: 6,
   },
 }
 

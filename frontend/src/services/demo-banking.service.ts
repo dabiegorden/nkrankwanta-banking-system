@@ -28,7 +28,7 @@ import {
   signedAmount,
   startOfDay,
 } from "@/lib/banking-rules"
-import { batchTotals, collectorOwnedIds, collectorSeesNotification, isNotificationFor, loanPosition, scopeDatasetForCollector } from "@/lib/banking-selectors"
+import { batchTotals, collectorOwnedIds, collectorSeesNotification, customerSeesNotification, isNotificationFor, loanPosition, scopeDatasetForCollector, scopeDatasetForCustomer } from "@/lib/banking-selectors"
 import {
   assignmentWorkBlocker,
   batchActionState,
@@ -387,6 +387,30 @@ function notifyMaker(next: BankingDataset, makerId: string, input: Pick<AppNotif
 function notifyCollector(next: BankingDataset, collectorId: string, input: Pick<AppNotification, "category" | "title" | "message" | "link">) {
   const userId = next.collectors.find((c) => c.id === collectorId)?.userId
   if (userId) addNotification(next, { ...input, audience: ["collector"], recipientId: userId })
+}
+
+/**
+ * Tells a customer about their own record, in their portal only. Messages
+ * never name staff or repeat internal review reasons.
+ */
+function notifyCustomer(next: BankingDataset, customerId: string, input: Pick<AppNotification, "category" | "title" | "message" | "link">) {
+  const userId = next.customers.find((c) => c.id === customerId)?.userId
+  if (userId) addNotification(next, { ...input, audience: ["customer"], recipientId: userId })
+}
+
+/** What the customer is told when one of their transactions is approved. */
+function customerApprovalNotice(tx: Transaction): Pick<AppNotification, "category" | "title" | "message" | "link"> {
+  const amount = formatGhs(tx.amount)
+  if (tx.type === "reversal" && tx.reversalOf) {
+    return { category: "transaction", title: "Transaction reversed", message: `${tx.reversalOf} was reversed by ${tx.id} (${amount}). The original record and receipt are kept for your history.`, link: `/admin/transactions?view=${tx.reversalOf}` }
+  }
+  if (tx.type === "loan_disbursement") {
+    return { category: "loan", title: "Loan disbursed", message: `${amount} for loan ${tx.loanId} was credited to your account after independent verification (${tx.id}).`, link: `/admin/loans?view=${tx.loanId}` }
+  }
+  if (tx.type === "loan_repayment") {
+    return { category: "loan", title: "Loan repayment approved", message: `Your repayment ${tx.id} of ${amount} for ${tx.loanId} was independently approved and applied to your loan.`, link: `/admin/transactions?view=${tx.id}` }
+  }
+  return { category: "transaction", title: "Transaction approved", message: `${tx.id} (${amount}) was independently approved and is now included in your approved balance.`, link: `/admin/transactions?view=${tx.id}` }
 }
 
 /** Approved amount that has settled a loan: repayments minus reversed repayments. */
@@ -789,6 +813,12 @@ function submitFieldCollection(data: BankingDataset, actor: StaffUser, collector
       audience: ["collector"],
       recipientId: actor.id,
     })
+    notifyCustomer(next, input.customerId, {
+      category: "transaction",
+      title: "Collection recorded",
+      message: `${id} (${formatGhs(tx.amount)}) was recorded by your collector and is awaiting independent verification by the bank. It is not part of your approved balance yet.`,
+      link,
+    })
     return { transaction: tx, visit, duplicate: false }
   })
 }
@@ -799,9 +829,11 @@ export const demoBankingService: BankingService = {
   async load() {
     // Simulate network latency on the first read only; later reads are refreshes.
     if (!dataset) await delay()
-    // Like the backend API, a collector only ever receives their own field work.
+    // Like the backend API, collectors receive only their own field work and customers only their own records.
     const session = useAuthStore.getState().user
-    return ok(session?.role === "collector" ? scopeDatasetForCollector(current(), session.id) : current())
+    if (session?.role === "collector") return ok(scopeDatasetForCollector(current(), session.id))
+    if (session?.role === "customer") return ok(scopeDatasetForCustomer(current(), session.id))
+    return ok(current())
   },
 
   getStorageMode() {
@@ -957,6 +989,7 @@ export const demoBankingService: BankingService = {
     const data = current()
     const existing = data.users.find((u) => u.id === sessionUser.id)
     if (!existing) return fail("not_found", "Profile not found.")
+    if (existing.role === "customer") return deny(data, existing, "profile.update", "user", existing.id, "Customer names and contact details are verified by the bank and can only be changed by authorized staff.")
     const fields: Record<string, string> = {}
     if (!required(input.displayName, 3)) fields.displayName = "Enter your full name (at least 3 characters)."
     if (!isValidPhone(input.phone)) fields.phone = "Enter a valid phone number (9–15 digits)."
@@ -1799,11 +1832,15 @@ export const demoBankingService: BankingService = {
         }
       }
 
+      let receiptId: string | null = null
       if (isReceiptEligible(approved) && !next.receipts.some((r) => r.transactionId === tx.id)) {
         const receipt = { id: nextId("DEMO-RCT-", next.receipts, 6), transactionId: tx.id, issuedAt: now }
         next.receipts = [...next.receipts, receipt]
+        receiptId = receipt.id
         effects.push(`receipt ${receipt.id} issued`)
       }
+      notifyCustomer(next, tx.customerId, customerApprovalNotice(tx))
+      if (receiptId) notifyCustomer(next, tx.customerId, { category: "transaction", title: "Receipt available", message: `Receipt ${receiptId} for ${id} (${formatGhs(tx.amount)}) is ready to view and print.`, link: `/admin/receipts?view=${receiptId}` })
 
       addApproval(next, { itemType: "transaction", itemId: id, action: "approved", actorId: actor.id, reason: text(note) || null })
       addAudit(next, actor, corr, "transaction.approved", "transaction", id, `Approved ${tx.type.replace("_", " ")} ${id} for ${formatGhs(tx.amount)}${effects.length ? `; ${effects.join("; ")}` : ""}.`, {
@@ -1845,6 +1882,9 @@ export const demoBankingService: BankingService = {
         after: { status: "rejected", reviewer: actor.id },
       })
       closeOverdueReviewExceptions(next, actor, corr, id, "rejected")
+      if (tx.type !== "reversal" && tx.type !== "loan_disbursement") {
+        notifyCustomer(next, tx.customerId, { category: "transaction", title: "Transaction not approved", message: `${id} (${formatGhs(tx.amount)}) was not approved after independent review. Your balance was not affected.${requestCorrection ? " A corrected record may be submitted." : ""}`, link: `/admin/transactions?view=${id}` })
+      }
       notifyMaker(next, tx.initiatedBy, {
         category: "transaction",
         title: requestCorrection ? "Correction requested" : "Submission rejected",
@@ -1875,6 +1915,7 @@ export const demoBankingService: BankingService = {
       closeOverdueReviewExceptions(next, actor, corr, id, "approved")
       notifyMaker(next, loan.recordedBy, { category: "loan", title: "Loan approved", message: `${id} was approved by ${actor.displayName}. Disbursement still needs a verified posting.`, link: `/admin/loans?view=${id}` })
       addNotification(next, { category: "loan", title: "Approved loan awaiting disbursement", message: `${id} is approved and ready for a disbursement request.`, link: `/admin/loans?view=${id}`, audience: ["bank_officer"] })
+      notifyCustomer(next, loan.customerId, { category: "loan", title: "Loan application approved", message: `Your loan application ${id} for ${formatGhs(loan.principal)} was approved. Funds are released only after the disbursement is separately verified.`, link: `/admin/loans?view=${id}` })
       return updated
     })
   },
@@ -1896,6 +1937,7 @@ export const demoBankingService: BankingService = {
       addAudit(next, actor, corr, "loan.rejected", "loan", id, `Rejected loan application ${id}. Reason: ${text(reason)}`, { before: { status: "pending_review" }, after: { status: "rejected" } })
       closeOverdueReviewExceptions(next, actor, corr, id, "rejected")
       notifyMaker(next, loan.recordedBy, { category: "loan", title: "Loan application rejected", message: `${id} was rejected by ${actor.displayName}: ${text(reason)}`, link: `/admin/loans?view=${id}` })
+      notifyCustomer(next, loan.customerId, { category: "loan", title: "Loan application not approved", message: `Your loan application ${id} was not approved. Please contact the bank for details.`, link: `/admin/loans?view=${id}` })
       return updated
     })
   },
@@ -2252,7 +2294,8 @@ export const demoBankingService: BankingService = {
     let changed = 0
     const collector = sessionUser.role === "collector" ? data.collectors.find((c) => c.userId === sessionUser.id) : undefined
     const owned = collector ? collectorOwnedIds(data, collector.id, sessionUser.id) : null
-    const visible = (n: AppNotification) => (owned ? collectorSeesNotification(n, sessionUser.id, owned) : isNotificationFor(n, sessionUser.role, sessionUser.id))
+    const visible = (n: AppNotification) =>
+      sessionUser.role === "customer" ? customerSeesNotification(n, sessionUser.id) : owned ? collectorSeesNotification(n, sessionUser.id, owned) : isNotificationFor(n, sessionUser.role, sessionUser.id)
     const notifications = data.notifications.map((n) => {
       if (!visible(n)) return n
       const target = ids === "all" || ids.includes(n.id)

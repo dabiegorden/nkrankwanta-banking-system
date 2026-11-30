@@ -26,7 +26,6 @@ import {
   Users,
   Wallet,
   WalletCards,
-  Zap,
   type LucideIcon,
 } from "lucide-react"
 import { Link } from "react-router"
@@ -38,6 +37,7 @@ import {
   TypeDistributionChart,
 } from "@/components/dashboard/DashboardCharts"
 import { WelcomeBanner } from "@/components/dashboard/WelcomeBanner"
+import { QuickActions, type QuickAction } from "@/components/dashboard/QuickActions"
 import { PageHeader } from "@/components/dashboard/PageHeader"
 import { SectionCard } from "@/components/dashboard/SectionCard"
 import { StatCard } from "@/components/dashboard/StatCard"
@@ -164,7 +164,7 @@ export function AdminDashboardPage() {
             </SectionCard>
           </div>
 
-          <QuickActions />
+          <QuickActions actions={QUICK_ACTIONS} />
           <RecentTransactions data={data} />
         </div>
 
@@ -207,7 +207,7 @@ function Sparkline({ values, label, color = "var(--chart-1)" }: { values: number
   )
 }
 
-const QUICK_ACTIONS: { label: string; to: string; icon: LucideIcon; accent: "primary" | "violet" }[] = [
+const QUICK_ACTIONS: QuickAction[] = [
   { label: "Add User", to: "/admin/users?new=1", icon: UserPlus, accent: "primary" },
   { label: "Register Customer", to: "/admin/customers?new=1", icon: BookUser, accent: "violet" },
   { label: "Add Collector", to: "/admin/collectors?new=1", icon: Wallet, accent: "primary" },
@@ -216,30 +216,6 @@ const QUICK_ACTIONS: { label: string; to: string; icon: LucideIcon; accent: "pri
   { label: "Generate Report", to: "/admin/reports", icon: FileBarChart2, accent: "violet" },
 ]
 
-function QuickActions() {
-  return (
-    <SectionCard title="Quick Actions" icon={Zap}>
-      <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
-        {QUICK_ACTIONS.map((action) => (
-          <li key={action.label}>
-            <Link
-              to={action.to}
-              className={cn(
-                "flex h-full min-h-24 flex-col items-center justify-center gap-2 rounded-xl border p-3 text-center text-sm font-semibold transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
-                action.accent === "primary"
-                  ? "border-primary/30 bg-primary/8 hover:border-primary/60 hover:bg-primary/14"
-                  : "border-violet/30 bg-violet/10 hover:border-violet/60 hover:bg-violet/16"
-              )}
-            >
-              <action.icon aria-hidden="true" className={cn("size-6", action.accent === "primary" ? "text-primary" : "text-violet-soft")} />
-              {action.label}
-            </Link>
-          </li>
-        ))}
-      </ul>
-    </SectionCard>
-  )
-}
 
 function RecentTransactions({ data }: { data: BankingDataset }) {
   const recent = [...data.transactions].sort((a, b) => b.createdAt - a.createdAt).slice(0, 6)

@@ -3,7 +3,6 @@ import {
   ArrowRight,
   BadgeCheck,
   BarChart3,
-  Bell,
   CalendarCheck,
   CirclePlus,
   ClipboardList,
@@ -17,15 +16,15 @@ import {
   RefreshCw,
   TrendingUp,
   UserSearch,
-  Zap,
   type LucideIcon,
 } from "lucide-react"
 import { Link } from "react-router"
 
 import { collectorIdFor } from "@/components/collector/collector-portal"
 import { AssignmentCompletionChart, SubmittedApprovedChart } from "@/components/collector/CollectorCharts"
+import { LatestNotifications } from "@/components/dashboard/LatestNotifications"
 import { PageHeader } from "@/components/dashboard/PageHeader"
-import { usePortal } from "@/components/dashboard/portal"
+import { QuickActions, type QuickAction } from "@/components/dashboard/QuickActions"
 import { SectionCard } from "@/components/dashboard/SectionCard"
 import { StatCard } from "@/components/dashboard/StatCard"
 import { StatusBadge } from "@/components/dashboard/StatusBadge"
@@ -35,11 +34,11 @@ import { buttonVariants } from "@/components/ui/button"
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { useNow } from "@/hooks/use-now"
 import { useOnlineStatus } from "@/hooks/use-online-status"
-import { ASSIGNMENT_PRIORITY, ASSIGNMENT_PURPOSE, ASSIGNMENT_STATUS, NOTIFICATION_CATEGORY, TRANSACTION_STATUS, TRANSACTION_TYPE } from "@/lib/banking-labels"
+import { ASSIGNMENT_PRIORITY, ASSIGNMENT_PURPOSE, ASSIGNMENT_STATUS, TRANSACTION_STATUS, TRANSACTION_TYPE } from "@/lib/banking-labels"
 import { affectsBalance, DAY_MS, startOfDay } from "@/lib/banking-rules"
-import { assignmentStatus, collectionDay, customerName, visibleNotifications } from "@/lib/banking-selectors"
+import { assignmentStatus, collectionDay, customerName } from "@/lib/banking-selectors"
 import { correctionBlocker } from "@/lib/banking-workflow"
-import { formatDateTime, formatGhs, formatNumber, formatRelative, formatTime } from "@/lib/format"
+import { formatDateTime, formatGhs, formatNumber, formatTime } from "@/lib/format"
 import { cn } from "@/lib/utils"
 import { useAuthStore } from "@/src/stores/authStore"
 import { useBankingData } from "@/src/stores/bankingStore"
@@ -148,7 +147,7 @@ export function CollectorDashboardPage() {
             <TransactionList title="Pending Verification" icon={Hourglass} data={data} items={figures.pending.slice(0, 6)} empty="Nothing is waiting for verification." to="/collector/transactions" />
           </div>
 
-          <QuickActions />
+          <QuickActions actions={QUICK_ACTIONS} />
         </div>
 
         <aside className="grid min-w-0 content-start gap-6 md:grid-cols-2 2xl:grid-cols-1" aria-label="Attention and activity">
@@ -309,7 +308,7 @@ function SyncStatus() {
   )
 }
 
-const QUICK_ACTIONS: { label: string; to: string; icon: LucideIcon; accent: "primary" | "violet" }[] = [
+const QUICK_ACTIONS: QuickAction[] = [
   { label: "New Collection", to: "/collector/collections/new", icon: CirclePlus, accent: "primary" },
   { label: "Search Customer", to: "/collector/customer-search", icon: UserSearch, accent: "violet" },
   { label: "View My Assignments", to: "/collector/assignments", icon: ClipboardList, accent: "primary" },
@@ -317,71 +316,3 @@ const QUICK_ACTIONS: { label: string; to: string; icon: LucideIcon; accent: "pri
   { label: "View Receipts", to: "/collector/receipts", icon: ReceiptText, accent: "primary" },
   { label: "Sync Pending Records", to: "/collector/sync", icon: RefreshCw, accent: "violet" },
 ]
-
-function QuickActions() {
-  return (
-    <SectionCard title="Quick Actions" icon={Zap}>
-      <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
-        {QUICK_ACTIONS.map((action) => (
-          <li key={action.label}>
-            <Link
-              to={action.to}
-              className={cn(
-                "flex h-full min-h-24 flex-col items-center justify-center gap-2 rounded-xl border p-3 text-center text-sm font-semibold transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
-                action.accent === "primary" ? "border-primary/30 bg-primary/8 hover:border-primary/60 hover:bg-primary/14" : "border-violet/30 bg-violet/10 hover:border-violet/60 hover:bg-violet/16"
-              )}
-            >
-              <action.icon aria-hidden="true" className={cn("size-6", action.accent === "primary" ? "text-primary" : "text-violet-soft")} />
-              {action.label}
-            </Link>
-          </li>
-        ))}
-      </ul>
-    </SectionCard>
-  )
-}
-
-function LatestNotifications({ data, now, userId }: { data: BankingDataset; now: number; userId: string }) {
-  const portal = usePortal()
-  const latest = visibleNotifications(data, portal.role, userId).slice(0, 4)
-  return (
-    <SectionCard
-      title="Notifications"
-      icon={Bell}
-      action={
-        <Link to="/collector/notifications" className={cn(buttonVariants({ variant: "link" }), "h-auto p-0 text-xs")}>
-          View all
-        </Link>
-      }
-    >
-      {latest.length === 0 ? (
-        <p className="text-sm text-muted-foreground">No notifications.</p>
-      ) : (
-        <ul className="flex flex-col gap-3">
-          {latest.map((n) => {
-            const target = n.link ? portal.resolveLink(n.link) : null
-            const unread = !n.readBy.includes(userId)
-            return (
-              <li key={n.id} className="flex items-start gap-2.5">
-                <span aria-hidden="true" className={cn("mt-1.5 size-2 shrink-0 rounded-full", unread ? "bg-primary" : "ring-1 ring-border")} />
-                <div className="min-w-0">
-                  {target ? (
-                    <Link to={target} className={cn("block text-sm leading-snug hover:text-primary", unread && "font-semibold")}>
-                      {n.title}
-                    </Link>
-                  ) : (
-                    <p className={cn("text-sm leading-snug", unread && "font-semibold")}>{n.title}</p>
-                  )}
-                  <p className="text-xs text-muted-foreground">
-                    {NOTIFICATION_CATEGORY[n.category]} · {formatRelative(n.createdAt, now)}
-                    {unread && <span className="sr-only"> (unread)</span>}
-                  </p>
-                </div>
-              </li>
-            )
-          })}
-        </ul>
-      )}
-    </SectionCard>
-  )
-}

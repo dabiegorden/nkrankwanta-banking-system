@@ -739,3 +739,124 @@ export function scopeDatasetForCollector(data: BankingDataset, userId: string): 
     notifications: data.notifications.filter((n) => collectorSeesNotification(n, userId, owned)),
   }
 }
+
+/* ------------------------------------------------------- customer scope -- */
+
+/** Customers see only notifications addressed to them personally, never role-wide broadcasts. */
+export function customerSeesNotification(n: AppNotification, userId: string): boolean {
+  return n.audience.includes("customer") && n.recipientId === userId
+}
+
+/** Draft applications are internal work in progress, not yet a customer's application. */
+const CUSTOMER_VISIBLE_LOAN = (loan: Loan) => loan.status !== "draft"
+
+/**
+ * The read view a customer receives: their own customer record, accounts,
+ * transactions, receipts, submitted loans and personal notifications. This
+ * mirrors what the backend API must return for the customer role. Other
+ * customers, staff contact details, review queues and reasons, internal notes,
+ * field assignments and visits, reconciliation, exceptions and audit records
+ * are withheld. Staff referenced by the customer's own records appear by
+ * display name only.
+ */
+export function scopeDatasetForCustomer(data: BankingDataset, userId: string): BankingDataset {
+  const self = data.users.find((u) => u.id === userId)
+  const customer = data.customers.find((c) => c.userId === userId)
+  const empty = { collectors: [], officers: [], customers: [], accounts: [], loans: [], assignments: [], visits: [], transactions: [], approvals: [], receipts: [], reconciliations: [], exceptions: [], auditEvents: [], notifications: [] }
+  if (!self || !customer) return { ...data, ...empty, users: self ? [self] : [] }
+
+  const accounts = data.accounts.filter((a) => a.customerId === customer.id)
+  const accountIds = new Set(accounts.map((a) => a.id))
+  // Only the customer's own records, with internal review details removed.
+  const transactions = data.transactions
+    .filter((t) => t.customerId === customer.id && accountIds.has(t.accountId))
+    .map((t) => ({ ...t, notes: "", reviewReason: null, assignedReviewerId: null, escalated: false, batchId: null, assignmentId: null, clientSubmissionId: null }))
+  const txIds = new Set(transactions.map((t) => t.id))
+  const loans = data.loans
+    .filter((l) => l.customerId === customer.id && CUSTOMER_VISIBLE_LOAN(l))
+    .map((l) => ({ ...l, reviewNotes: [], assignedReviewerId: null, escalated: false, decisionReason: null }))
+
+  const collectorIds = new Set<string>([...transactions.map((t) => t.collectorId), customer.assignedCollectorId].filter((id): id is string => id !== null))
+  const collectors = data.collectors.filter((c) => collectorIds.has(c.id)).map((c) => ({ ...c, area: "" }))
+  const referenced = new Set<string>(collectors.map((c) => c.userId))
+  for (const t of transactions) [t.initiatedBy, t.reviewedBy].forEach((id) => id && referenced.add(id))
+  for (const a of accounts) referenced.add(a.openedBy)
+  for (const l of loans) [l.recordedBy, l.decidedBy].forEach((id) => id && referenced.add(id))
+  const users = data.users
+    .filter((u) => u.id === userId || referenced.has(u.id))
+    .map((u) => (u.id === userId ? u : { ...u, username: "", email: "", phone: "", department: "", lastActiveAt: null }))
+
+  return {
+    ...data,
+    ...empty,
+    users,
+    collectors,
+    customers: [customer],
+    accounts,
+    loans,
+    transactions,
+    receipts: data.receipts.filter((r) => txIds.has(r.transactionId)),
+    notifications: data.notifications.filter((n) => customerSeesNotification(n, userId)),
+  }
+}
+
+/** The signed-in customer's own customer record id, or null when the sign-in is not linked to one. */
+export function customerIdFor(data: BankingDataset, userId: string): string | null {
+  return data.customers.find((c) => c.userId === userId)?.id ?? null
+}
+
+/* ------------------------------------------------------ account statement -- */
+
+/** When an approved posting took effect: its independent approval time. */
+export function postedAt(tx: Transaction): Timestamp {
+  return tx.reviewedAt ?? tx.createdAt
+}
+
+export interface StatementLine {
+  tx: Transaction
+  postedAt: Timestamp
+  credit: Pesewas
+  debit: Pesewas
+  balance: Pesewas
+}
+
+export interface AccountStatement {
+  opening: Pesewas
+  credits: Pesewas
+  debits: Pesewas
+  closing: Pesewas
+  lines: StatementLine[]
+  /** Movements recorded in the period that are still awaiting verification; never in the totals. */
+  pending: Transaction[]
+}
+
+/**
+ * Statement for one account over [from, to) using the shared ledger rules:
+ * the account's opening balance plus every approved posting (reversed
+ * originals included, with their approved reversal as a separate debit),
+ * dated by approval. Postings before `from` roll into the opening balance.
+ * Loan settlements, pending and rejected entries never count.
+ */
+export function accountStatement(data: BankingDataset, accountId: string, from: Timestamp, to: Timestamp): AccountStatement {
+  const account = getIndex(data).accountsById.get(accountId)
+  const all = getIndex(data).txByAccount.get(accountId) ?? []
+  const postings = all.filter(postsToAccount).sort((a, b) => postedAt(a) - postedAt(b) || a.id.localeCompare(b.id))
+  let opening = account?.openingBalance ?? 0
+  for (const tx of postings) if (postedAt(tx) < from) opening += signedAmount(tx)
+  let balance = opening
+  let credits = 0
+  let debits = 0
+  const lines: StatementLine[] = []
+  for (const tx of postings) {
+    const at = postedAt(tx)
+    if (at < from || at >= to) continue
+    const credit = tx.direction === "credit" ? tx.amount : 0
+    const debit = tx.direction === "debit" ? tx.amount : 0
+    credits += credit
+    debits += debit
+    balance += credit - debit
+    lines.push({ tx, postedAt: at, credit, debit, balance })
+  }
+  const pending = all.filter((t) => t.status === "pending_verification" && !isLoanSettlement(t) && t.createdAt >= from && t.createdAt < to)
+  return { opening, credits, debits, closing: balance, lines, pending }
+}

@@ -42,6 +42,8 @@ export function ProfileView({ extraDetails = [] }: { extraDetails?: DetailItem[]
   const [signingOut, setSigningOut] = useState(false)
 
   if (!authUser || !record) return null
+  // A customer's name and contact details are verified identity fields on their customer record.
+  const isCustomer = portal.role === "customer"
   const dirty = displayName !== record.displayName || phone !== record.phone
   const myEvents = data.auditEvents.filter((e) => e.actorId === record.id).length
   const { settings } = data
@@ -89,16 +91,23 @@ export function ProfileView({ extraDetails = [] }: { extraDetails?: DetailItem[]
                 { label: "Email (sign-in identifier)", value: record.email },
                 { label: "Username", value: `@${record.username}` },
                 { label: "Role", value: ROLE_CONFIG[record.role].label },
-                { label: "Department", value: record.department },
+                ...(isCustomer ? [] : [{ label: "Department", value: record.department }]),
                 ...extraDetails,
-                { label: "Account status", value: USER_STATUS[record.status].label },
-                { label: "Member since", value: formatDateTime(record.createdAt) },
-                { label: "Your audited actions", value: myEvents },
+                { label: isCustomer ? "Portal access status" : "Account status", value: USER_STATUS[record.status].label },
+                { label: isCustomer ? "Portal access since" : "Member since", value: formatDateTime(record.createdAt) },
+                ...(isCustomer ? [] : [{ label: "Your audited actions", value: myEvents }]),
               ]}
             />
             <p className="mt-3 text-xs text-muted-foreground">Email, username and role are managed through authorized provisioning and cannot be changed here. You cannot assign privileges to yourself.</p>
           </SectionCard>
 
+          {isCustomer ? (
+            <SectionCard title="Updating your details" icon={Save}>
+              <p className="text-sm text-subtle-foreground">
+                Your name, phone number and identity details are verified by the bank and cannot be changed from the portal. To update them, contact your branch or your assigned collector; authorized staff record the change and it is audited.
+              </p>
+            </SectionCard>
+          ) : (
           <SectionCard title="Edit profile" icon={Save}>
             <form
               className="flex flex-col gap-4"
@@ -130,6 +139,7 @@ export function ProfileView({ extraDetails = [] }: { extraDetails?: DetailItem[]
               </div>
             </form>
           </SectionCard>
+          )}
 
           <div className="grid gap-6 lg:grid-cols-2">
             <SectionCard title="Session" icon={TimerReset}>

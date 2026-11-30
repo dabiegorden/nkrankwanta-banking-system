@@ -11,6 +11,7 @@
 import {
   addMonths,
   affectsBalance,
+  buildRepaymentSchedule,
   DAY_MS,
   isReceiptEligible,
   monthlyInstalment,
@@ -18,7 +19,7 @@ import {
   startOfDay,
 } from "@/lib/banking-rules"
 import { SERVICE_AREAS } from "@/lib/banking-labels"
-import { formatGhs } from "@/lib/format"
+import { formatDate, formatGhs } from "@/lib/format"
 import type { UserRole } from "@/src/types/auth.types"
 import type {
   AccountType,
@@ -993,6 +994,44 @@ export function generateDemoDataset(now: number = Date.now(), seed: number = DEM
   for (const tx of transactions.filter((t) => t.reviewedAt && t.collectorId && t.initiatedBy === collectorUser(t.collectorId) && now - t.reviewedAt < 7 * DAY_MS)) {
     const rejected = tx.status === "rejected"
     collectorNote(tx.initiatedBy, { category: "transaction", title: rejected ? "Submission rejected" : "Submission approved", message: `${tx.id} (${formatGhs(tx.amount)}) was ${rejected ? `rejected: ${tx.reviewReason ?? "no reason recorded"}` : "approved"}.`, createdAt: tx.reviewedAt!, link: `/admin/transactions?view=${tx.id}` })
+  }
+
+  // Customer notifications are personal to a portal customer and never name staff or internal reasons.
+  const portalUserOf = new Map(customers.filter((c) => c.userId).map((c) => [c.id, c.userId!]))
+  const customerNote = (customerId: string, n: Pick<AppNotification, "category" | "title" | "message" | "createdAt" | "link">) => {
+    const userId = portalUserOf.get(customerId)
+    if (userId) notifications.push({ ...n, id: "", audience: ["customer"], recipientId: userId, readBy: n.createdAt < now - 3 * DAY_MS ? [userId] : [] })
+  }
+  const receiptOf = new Map(receipts.map((r) => [r.transactionId, r]))
+  for (const tx of transactions) {
+    if (!portalUserOf.has(tx.customerId) || tx.type === "reversal" || tx.type === "loan_disbursement") continue
+    const amount = formatGhs(tx.amount)
+    if (tx.status === "pending_verification" && tx.channel === "field") {
+      customerNote(tx.customerId, { category: "transaction", title: "Collection recorded", message: `${tx.id} (${amount}) was recorded by your collector and is awaiting independent verification by the bank. It is not part of your approved balance yet.`, createdAt: tx.createdAt, link: `/admin/transactions?view=${tx.id}` })
+    }
+    if (!tx.reviewedAt || now - tx.reviewedAt > 14 * DAY_MS) continue
+    if (tx.status === "rejected") {
+      customerNote(tx.customerId, { category: "transaction", title: "Transaction not approved", message: `${tx.id} (${amount}) was not approved after independent review. Your balance was not affected.`, createdAt: tx.reviewedAt, link: `/admin/transactions?view=${tx.id}` })
+      continue
+    }
+    customerNote(tx.customerId, tx.type === "loan_repayment"
+      ? { category: "loan", title: "Loan repayment approved", message: `Your repayment ${tx.id} of ${amount} for ${tx.loanId} was independently approved and applied to your loan.`, createdAt: tx.reviewedAt, link: `/admin/transactions?view=${tx.id}` }
+      : { category: "transaction", title: "Transaction approved", message: `${tx.id} (${amount}) was independently approved and is now included in your approved balance.`, createdAt: tx.reviewedAt, link: `/admin/transactions?view=${tx.id}` })
+    const receipt = receiptOf.get(tx.id)
+    if (receipt) customerNote(tx.customerId, { category: "transaction", title: "Receipt available", message: `Receipt ${receipt.id} for ${tx.id} (${amount}) is ready to view and print.`, createdAt: receipt.issuedAt, link: `/admin/receipts?view=${receipt.id}` })
+  }
+  for (const tx of transactions.filter((t) => t.type === "reversal" && t.reversalOf && portalUserOf.has(t.customerId) && t.reviewedAt)) {
+    customerNote(tx.customerId, { category: "transaction", title: "Transaction reversed", message: `${tx.reversalOf} was reversed by ${tx.id} (${formatGhs(tx.amount)}). The original record and receipt are kept for your history.`, createdAt: tx.reviewedAt!, link: `/admin/transactions?view=${tx.reversalOf}` })
+  }
+  for (const loan of loans.filter((l) => portalUserOf.has(l.customerId) && l.decidedAt && now - l.decidedAt < 60 * DAY_MS)) {
+    const approved = loan.status !== "rejected"
+    customerNote(loan.customerId, { category: "loan", title: approved ? "Loan application approved" : "Loan application not approved", message: approved ? `Your loan application ${loan.id} for ${formatGhs(loan.principal)} was approved. Funds are released only after the disbursement is separately verified.` : `Your loan application ${loan.id} was not approved. Please contact the bank for details.`, createdAt: loan.decidedAt!, link: `/admin/loans?view=${loan.id}` })
+  }
+  // Upcoming instalments within the next 14 days, from the same schedule rules the portals use.
+  for (const loan of loans.filter((l) => portalUserOf.has(l.customerId) && (l.status === "active" || l.status === "overdue" || l.status === "disbursed"))) {
+    const repaid = transactions.filter((t) => t.loanId === loan.id && t.type !== "loan_disbursement" && affectsBalance(t.status)).reduce((n, t) => n + signedAmount(t), 0)
+    const next = buildRepaymentSchedule(loan, repaid, now).find((i) => i.paid < i.total && i.dueDate >= now && i.dueDate - now <= 14 * DAY_MS)
+    if (next) customerNote(loan.customerId, { category: "loan", title: "Upcoming loan instalment", message: `Instalment ${next.number} of ${formatGhs(next.total - next.paid)} for ${loan.id} is due on ${formatDate(next.dueDate)}.`, createdAt: past(today + 8 * 60 * 60_000), link: `/admin/loans?view=${loan.id}` })
   }
 
   /* -------------------------------------------------------------- visits -- */

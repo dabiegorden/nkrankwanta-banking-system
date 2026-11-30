@@ -3,7 +3,6 @@ import { RouterProvider } from "react-router/dom"
 
 import { ProtectedRoute, PublicOnlyRoute } from "@/components/auth/ProtectedRoute"
 import { Spinner } from "@/components/ui/spinner"
-import { ROLE_CONFIG, USER_ROLES } from "@/lib/roles"
 
 function RootLayout() {
   return (
@@ -137,23 +136,31 @@ const router = createBrowserRouter([
         ],
       },
 
-      // Temporary destination for the Customer role, whose dashboard arrives in Phase 6.
-      ...USER_ROLES.filter((role) => role === "customer").map((role) => ({
-        element: <ProtectedRoute allowedRoles={[role]} />,
+      // Customer portal (Phase 6): the same shared layout, eleven read-only personal banking pages.
+      {
+        element: <ProtectedRoute allowedRoles={["customer"]} />,
         children: [
           {
-            path: ROLE_CONFIG[role].homePath,
-            lazy: {
-              Component: async () => {
-                const { RolePortalPage } = await import("./pages/RolePortalPage")
-                return function TemporaryPortal() {
-                  return <RolePortalPage role={role} />
-                }
-              },
-            },
+            path: "/customer",
+            lazy: { Component: async () => (await import("./pages/customer/CustomerPortal")).CustomerPortal },
+            children: [
+              { index: true, element: <Navigate to="/customer/dashboard" replace /> },
+              { path: "dashboard", lazy: { Component: async () => (await import("./pages/customer/CustomerDashboardPage")).CustomerDashboardPage } },
+              { path: "accounts", lazy: { Component: async () => (await import("./pages/customer/MyAccountsPage")).MyAccountsPage } },
+              { path: "transactions", lazy: { Component: async () => (await import("./pages/customer/CustomerTransactionsPage")).CustomerTransactionsPage } },
+              { path: "verification", lazy: { Component: async () => (await import("./pages/customer/VerifyTransactionPage")).VerifyTransactionPage } },
+              { path: "collections", lazy: { Component: async () => (await import("./pages/customer/CustomerCollectionsPage")).CustomerCollectionsPage } },
+              { path: "loans", lazy: { Component: async () => (await import("./pages/customer/MyLoansPage")).MyLoansPage } },
+              { path: "repayments", lazy: { Component: async () => (await import("./pages/customer/CustomerRepaymentsPage")).CustomerRepaymentsPage } },
+              { path: "receipts", lazy: { Component: async () => (await import("./pages/customer/CustomerReceiptsPage")).CustomerReceiptsPage } },
+              { path: "statements", lazy: { Component: async () => (await import("./pages/customer/AccountStatementsPage")).AccountStatementsPage } },
+              { path: "notifications", lazy: { Component: async () => (await import("./pages/customer/CustomerNotificationsPage")).CustomerNotificationsPage } },
+              { path: "profile", lazy: { Component: async () => (await import("./pages/customer/CustomerProfilePage")).CustomerProfilePage } },
+              { path: "*", lazy: { Component: async () => (await import("./pages/NotFoundPage")).NotFoundPage } },
+            ],
           },
         ],
-      })),
+      },
       { path: "*", lazy: { Component: async () => (await import("./pages/NotFoundPage")).NotFoundPage } },
     ],
   },
