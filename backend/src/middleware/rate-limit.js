@@ -70,6 +70,12 @@ export const authRouteLimiters = [
   ["/change-password", sensitiveLimiter()],
 ];
 
+/** Failed authenticator-code step-ups: 5 / 15 minutes / IP. */
+export const stepUpLimiter = limiter({ windowMs: FIFTEEN_MINUTES, limit: 5, skipSuccessfulRequests: true });
+
+/** KYC capture by Bank Officers (uploads + submissions): 120 / 15 minutes / IP. */
+export const kycCaptureLimiter = limiter({ windowMs: FIFTEEN_MINUTES, limit: 120 });
+
 /** State-changing Administrator actions: 30 / 15 minutes / IP. */
 export const adminActionLimiter = limiter({ windowMs: FIFTEEN_MINUTES, limit: 30 });
 

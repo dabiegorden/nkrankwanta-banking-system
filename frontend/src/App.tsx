@@ -61,6 +61,8 @@ const banking = (demo: PageLoader) => ({ Component: IS_DEMO ? demo : notConnecte
 const liveOr = (live: PageLoader, demo: PageLoader) => ({ Component: IS_LIVE ? live : demo })
 
 const accountProfile: PageLoader = async () => (await import("./pages/AccountProfilePage")).AccountProfilePage
+const liveCustomers: PageLoader = async () => (await import("./pages/admin/LiveCustomersPage")).LiveCustomersPage
+const liveAccounts: PageLoader = async () => (await import("./pages/admin/LiveAccountsPage")).LiveAccountsPage
 
 function RouteFallback() {
   return (
@@ -121,8 +123,8 @@ const router = createBrowserRouter([
               { path: "roles", lazy: liveOr(async () => (await import("./pages/admin/EnforcedPermissionsPage")).EnforcedPermissionsPage, async () => (await import("./pages/admin/RolesPage")).RolesPage) },
               { path: "collectors", lazy: liveOr(async () => (await import("./pages/admin/UserAccountsPage")).CollectorAccountsPage, async () => (await import("./pages/admin/CollectorsPage")).CollectorsPage) },
               { path: "officers", lazy: liveOr(async () => (await import("./pages/admin/UserAccountsPage")).OfficerAccountsPage, async () => (await import("./pages/admin/OfficersPage")).OfficersPage) },
-              { path: "customers", lazy: banking(async () => (await import("./pages/admin/CustomersPage")).CustomersPage) },
-              { path: "accounts", lazy: banking(async () => (await import("./pages/admin/AccountsPage")).AccountsPage) },
+              { path: "customers", lazy: liveOr(liveCustomers, async () => (await import("./pages/admin/CustomersPage")).CustomersPage) },
+              { path: "accounts", lazy: liveOr(liveAccounts, async () => (await import("./pages/admin/AccountsPage")).AccountsPage) },
               { path: "loans", lazy: banking(async () => (await import("./pages/admin/LoansPage")).LoansPage) },
               { path: "assignments", lazy: banking(async () => (await import("./pages/admin/AssignmentsPage")).AssignmentsPage) },
               { path: "transactions", lazy: banking(async () => (await import("./pages/admin/TransactionsPage")).TransactionsPage) },
@@ -152,8 +154,8 @@ const router = createBrowserRouter([
               { path: "dashboard", lazy: banking(async () => (await import("./pages/officer/OfficerDashboardPage")).OfficerDashboardPage) },
               { path: "verification", lazy: banking(async () => (await import("./pages/officer/VerificationPage")).VerificationPage) },
               { path: "transactions", lazy: banking(async () => (await import("./pages/officer/TransactionHistoryPage")).TransactionHistoryPage) },
-              { path: "accounts", lazy: banking(async () => (await import("./pages/officer/CustomerAccountsPage")).CustomerAccountsPage) },
-              { path: "customers", lazy: banking(async () => (await import("./pages/officer/CustomerRecordsPage")).CustomerRecordsPage) },
+              { path: "accounts", lazy: liveOr(liveAccounts, async () => (await import("./pages/officer/CustomerAccountsPage")).CustomerAccountsPage) },
+              { path: "customers", lazy: liveOr(liveCustomers, async () => (await import("./pages/officer/CustomerRecordsPage")).CustomerRecordsPage) },
               { path: "loans", lazy: banking(async () => (await import("./pages/officer/LoanApplicationsPage")).LoanApplicationsPage) },
               { path: "repayments", lazy: banking(async () => (await import("./pages/officer/LoanRepaymentsPage")).LoanRepaymentsPage) },
               { path: "collectors", lazy: banking(async () => (await import("./pages/officer/CollectorMonitoringPage")).CollectorMonitoringPage) },
@@ -181,8 +183,8 @@ const router = createBrowserRouter([
               { index: true, element: <Navigate to="/collector/dashboard" replace /> },
               { path: "dashboard", lazy: banking(async () => (await import("./pages/collector/CollectorDashboardPage")).CollectorDashboardPage) },
               { path: "assignments", lazy: banking(async () => (await import("./pages/collector/MyAssignmentsPage")).MyAssignmentsPage) },
-              { path: "customers", lazy: banking(async () => (await import("./pages/collector/AssignedCustomersPage")).AssignedCustomersPage) },
-              { path: "customer-search", lazy: banking(async () => (await import("./pages/collector/CustomerSearchPage")).CustomerSearchPage) },
+              { path: "customers", lazy: liveOr(liveCustomers, async () => (await import("./pages/collector/AssignedCustomersPage")).AssignedCustomersPage) },
+              { path: "customer-search", lazy: liveOr(liveCustomers, async () => (await import("./pages/collector/CustomerSearchPage")).CustomerSearchPage) },
               { path: "visits", lazy: banking(async () => (await import("./pages/collector/FieldVisitsPage")).FieldVisitsPage) },
               { path: "collections/new", lazy: banking(async () => (await import("./pages/collector/NewCollectionPage")).NewCollectionPage) },
               { path: "collections", lazy: banking(async () => (await import("./pages/collector/CollectionHistoryPage")).CollectionHistoryPage) },
@@ -207,8 +209,8 @@ const router = createBrowserRouter([
             lazy: { Component: async () => (await import("./pages/customer/CustomerPortal")).CustomerPortal },
             children: [
               { index: true, element: <Navigate to="/customer/dashboard" replace /> },
-              { path: "dashboard", lazy: banking(async () => (await import("./pages/customer/CustomerDashboardPage")).CustomerDashboardPage) },
-              { path: "accounts", lazy: banking(async () => (await import("./pages/customer/MyAccountsPage")).MyAccountsPage) },
+              { path: "dashboard", lazy: liveOr(async () => (await import("./pages/customer/LiveCustomerPages")).LiveCustomerDashboardPage, async () => (await import("./pages/customer/CustomerDashboardPage")).CustomerDashboardPage) },
+              { path: "accounts", lazy: liveOr(async () => (await import("./pages/customer/LiveCustomerPages")).LiveMyAccountsPage, async () => (await import("./pages/customer/MyAccountsPage")).MyAccountsPage) },
               { path: "transactions", lazy: banking(async () => (await import("./pages/customer/CustomerTransactionsPage")).CustomerTransactionsPage) },
               { path: "verification", lazy: banking(async () => (await import("./pages/customer/VerifyTransactionPage")).VerifyTransactionPage) },
               { path: "collections", lazy: banking(async () => (await import("./pages/customer/CustomerCollectionsPage")).CustomerCollectionsPage) },
@@ -217,7 +219,7 @@ const router = createBrowserRouter([
               { path: "receipts", lazy: banking(async () => (await import("./pages/customer/CustomerReceiptsPage")).CustomerReceiptsPage) },
               { path: "statements", lazy: banking(async () => (await import("./pages/customer/AccountStatementsPage")).AccountStatementsPage) },
               { path: "notifications", lazy: banking(async () => (await import("./pages/customer/CustomerNotificationsPage")).CustomerNotificationsPage) },
-              { path: "profile", lazy: liveOr(accountProfile, async () => (await import("./pages/customer/CustomerProfilePage")).CustomerProfilePage) },
+              { path: "profile", lazy: liveOr(async () => (await import("./pages/customer/LiveCustomerPages")).LiveCustomerProfilePage, async () => (await import("./pages/customer/CustomerProfilePage")).CustomerProfilePage) },
               { path: "*", lazy: { Component: async () => (await import("./pages/NotFoundPage")).NotFoundPage } },
             ],
           },

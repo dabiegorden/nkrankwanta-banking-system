@@ -199,7 +199,7 @@ test("sign out ends the session", async () => {
   assert.equal(me.body.error.code, "UNAUTHENTICATED");
 });
 
-test("subsequent sign-in requires the TOTP challenge; alert sent only after it", async () => {
+test("subsequent sign-in requires the TOTP challenge; alerts only for a new device", async () => {
   await setUser(ids.collector, { phoneNumberVerified: true });
   emailOutbox.clear();
   smsOutbox.clear();
@@ -218,7 +218,21 @@ test("subsequent sign-in requires the TOTP challenge; alert sent only after it",
   assert.equal(good.status, 200, good.text);
   assert.equal((await collector.get("/api/v1/me")).body.data.security.fullAccess, true);
 
-  assert.equal(emailOutbox.all().filter((m) => m.template === "loginAlert").length, 1);
+  // Same browser (device cookie) as before: no alert.
+  assert.equal(emailOutbox.all().filter((m) => ["loginAlert", "newDeviceSignIn"].includes(m.template)).length, 0);
+  assert.ok(collector.jar.has("nkb_device"), "device cookie issued");
+
+  // A different device triggers exactly one alert, by email and SMS.
+  const other = new Client();
+  const otherSignIn = await other.post("/api/auth/sign-in/username", { username: users.collector.username, password: users.collector.password });
+  assert.equal(otherSignIn.body.twoFactorRedirect, true);
+  const otherVerify = await other.post("/api/auth/two-factor/verify-totp", { code: totpFromUri(collectorTotp) });
+  assert.equal(otherVerify.status, 200, otherVerify.text);
+  await new Promise((resolve) => setTimeout(resolve, 300)); // alert runs after the session commits
+  const alerts = emailOutbox.all().filter((m) => m.template === "newDeviceSignIn");
+  assert.equal(alerts.length, 1);
+  assert.match(alerts[0].text, /new device/i);
+  await other.post("/api/auth/sign-out");
   const sms = smsOutbox.all();
   assert.equal(sms.length, 1);
   assert.equal(sms[0].to, "+233241234567");

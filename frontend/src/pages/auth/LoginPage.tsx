@@ -166,7 +166,6 @@ export function LoginPage() {
             <FieldError id="password-error">{fieldErrors.password}</FieldError>
           </Field>
 
-          {DEMO_AUTH_ENABLED && (
           <Field orientation="horizontal" className="gap-2.5">
             <Checkbox
               id="remember"
@@ -175,10 +174,9 @@ export function LoginPage() {
               onCheckedChange={(checked) => setRemember(checked === true)}
             />
             <FieldLabel htmlFor="remember" className="font-normal text-subtle-foreground">
-              Remember demo session on this device
+              {DEMO_AUTH_ENABLED ? "Remember demo session on this device" : "Keep me signed in on this device (up to 7 days)"}
             </FieldLabel>
           </Field>
-          )}
 
           <Button ref={submitRef} type="submit" size="xl" disabled={isLoading} className="mt-1 w-full">
             {isLoading ? (

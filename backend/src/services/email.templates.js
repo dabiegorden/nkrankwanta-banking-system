@@ -153,6 +153,62 @@ export const emailTemplates = {
       outro: UNAUTHORISED_ADVICE,
     }),
   }),
+
+  // Banking notices carry no identity references, balances or full account numbers.
+  customerRegistered: ({ name, reference }) => ({
+    subject: `${BRAND}: your customer record was created`,
+    ...layout({
+      heading: `Welcome, ${name}`,
+      intro: "The bank has registered you as a customer. Identity (KYC) checks are completed separately by bank staff before accounts can be opened.",
+      rows: [["Customer reference", reference]],
+      outro: "If you did not expect this message, contact the bank. Never share passwords or codes with anyone.",
+    }),
+  }),
+
+  accountOpened: ({ name, accountType, maskedNumber }) => ({
+    subject: `${BRAND}: a new account was opened`,
+    ...layout({
+      heading: `Hello ${name}, your account is open`,
+      intro: `A ${accountType} account was opened for you. It starts with a zero balance; deposits appear only after they are recorded and approved.`,
+      rows: [
+        ["Account", maskedNumber],
+        ["Account type", accountType],
+      ],
+      outro: "If you did not request this account, contact the bank immediately.",
+    }),
+  }),
+
+  bankingStatusChanged: ({ name, subject, statusLabel }) => ({
+    subject: `${BRAND}: ${subject} status updated`,
+    ...layout({
+      heading: `Hello ${name}`,
+      intro: `The status of your ${subject} is now: ${statusLabel}.`,
+      rows: [["Updated", formatAccraTime(new Date())]],
+      outro: "If you have questions about this change, contact the bank.",
+    }),
+  }),
+
+  kycDecision: ({ name, verified }) => ({
+    subject: `${BRAND}: identity check ${verified ? "completed" : "needs attention"}`,
+    ...layout({
+      heading: `Hello ${name}`,
+      intro: verified
+        ? "Bank staff have reviewed and verified your identity documents (KYC). Your accounts can now be opened or activated."
+        : "Bank staff could not verify your identity documents (KYC). Please visit the branch with your Ghana Card and a passport photograph.",
+      rows: [["Reviewed", formatAccraTime(new Date())]],
+      outro: "The bank never asks for your password or authenticator codes.",
+    }),
+  }),
+
+  newDeviceSignIn: ({ deviceLabel, ...details }) => ({
+    subject: `${BRAND}: sign-in from a new device`,
+    ...layout({
+      heading: "Sign-in from a new device",
+      intro: `Your password was just used to sign in from a device we have not seen before (${deviceLabel}). If this was you, no action is needed. If not, change your password now, then open My Profile and block the device.`,
+      rows: detailRows(details),
+      outro: UNAUTHORISED_ADVICE,
+    }),
+  }),
 };
 
 export const smsTemplates = {
@@ -164,6 +220,8 @@ export const smsTemplates = {
     `NKB Security: Your password was changed on ${formatAccraTime(occurredAt)}. Not you? Contact the bank administrator immediately.`,
   twoFactorEnabled: ({ occurredAt }) =>
     `NKB Security: Two-factor authentication was enabled on ${formatAccraTime(occurredAt)}. Not you? Contact the bank administrator.`,
+  newDeviceSignIn: ({ occurredAt, deviceLabel }) =>
+    `NKB Security: Sign-in from a new device (${deviceLabel}) on ${formatAccraTime(occurredAt)}. Not you? Contact the bank and block the device in My Profile.`,
   securityChange: ({ occurredAt }) =>
     `NKB Security: A security setting on your account changed on ${formatAccraTime(occurredAt)}. Not you? Contact the bank administrator.`,
 };

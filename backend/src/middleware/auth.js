@@ -2,6 +2,9 @@ import { fromNodeHeaders } from "better-auth/node";
 import { config } from "../config/env.js";
 import { auth } from "../libs/auth.js";
 import { AppError } from "../libs/api-response.js";
+import { eq } from "drizzle-orm";
+import { db } from "../config/db.js";
+import { sessionStepUp } from "../models/security.schema.js";
 import { recordAuthEvent } from "../services/audit.service.js";
 
 const deny = async (req, reason, metadata) =>
@@ -64,15 +67,21 @@ export const requireRole = (...roles) =>
   };
 
 /**
- * Step-up for sensitive administrative actions: the session must come from a
- * recent sign-in (password + authenticator). Older sessions are asked to sign
- * in again rather than being silently trusted.
+ * Step-up for sensitive actions: the session must come from a recent sign-in
+ * (password + authenticator) or have confirmed an authenticator code recently
+ * (POST /api/v1/me/step-up). Otherwise the client asks for a code only.
  */
 export async function requireRecentAuth(req, _res, next) {
+  const maxAge = config.auth.recentAuthMaxAge * 1000;
   const createdAt = new Date(req.auth?.session.createdAt ?? 0).getTime();
-  if (Date.now() - createdAt > config.auth.recentAuthMaxAge * 1000) {
+  let recent = Date.now() - createdAt <= maxAge;
+  if (!recent && req.auth?.session.id) {
+    const [row] = await db.select({ at: sessionStepUp.verifiedAt }).from(sessionStepUp).where(eq(sessionStepUp.sessionId, req.auth.session.id)).limit(1);
+    recent = Boolean(row) && Date.now() - row.at.getTime() <= maxAge;
+  }
+  if (!recent) {
     await deny(req, "REAUTHENTICATION_REQUIRED");
-    return next(new AppError(403, "REAUTHENTICATION_REQUIRED", "For your security, sign in again to confirm this action."));
+    return next(new AppError(403, "REAUTHENTICATION_REQUIRED", "For your security, confirm this action with your authenticator code."));
   }
   next();
 }

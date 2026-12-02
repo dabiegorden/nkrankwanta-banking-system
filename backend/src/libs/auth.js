@@ -11,6 +11,7 @@ import * as schema from "../models/auth.schema.js";
 import { CLIENT_IP_HEADER, recordAuthEvent } from "../services/audit.service.js";
 import { sendTemplatedEmail } from "../services/email.service.js";
 import { notifySecurityEvent } from "../services/security-alert.service.js";
+import { assertDeviceAllowed, DEVICE_COOKIE, deviceCookieOptions, readDeviceKey, registerSessionDevice } from "../services/device.service.js";
 import { consumeAccountQuota } from "../middleware/rate-limit.js";
 
 const OTP_EXPIRES_IN_SECONDS = 10 * 60;
@@ -156,6 +157,12 @@ const afterHook = createAuthMiddleware(async (ctx) => {
   const failed = isAPIError(returned);
   const headers = ctx.headers;
 
+  // Persist the device cookie (issued by ensureDeviceKey) on sign-in responses.
+  if ((SIGN_IN_PATHS.has(path) || TWO_FACTOR_VERIFY_PATHS.has(path)) && !failed) {
+    const deviceKey = readDeviceKey(headers);
+    if (deviceKey) ctx.setCookie(DEVICE_COOKIE, deviceKey, deviceCookieOptions());
+  }
+
   if (SIGN_IN_PATHS.has(path)) {
     const method = path === "/sign-in/email" ? "email" : "username";
     if (failed) {
@@ -178,8 +185,8 @@ const afterHook = createAuthMiddleware(async (ctx) => {
     const newSession = ctx.context.newSession;
     if (!newSession) return;
     if (challenge) {
+      // Sign-in alerts are sent only for new devices (see device.service.js).
       await recordAuthEvent({ event: "login.two_factor", outcome: "success", actorUserId: newSession.user.id, headers, metadata: { method } });
-      void notifySecurityEvent(newSession.user, "loginAlert", { dedupeKey: newSession.session.id, headers });
     } else {
       await recordAuthEvent({ event: "two_factor.enrollment", outcome: "success", actorUserId: newSession.user.id, headers, metadata: { method } });
       void notifySecurityEvent(newSession.user, "twoFactorEnabled", { dedupeKey: newSession.user.id, headers });
@@ -340,8 +347,15 @@ export const auth = betterAuth({
       create: {
         // Suspended, inactive and archived accounts never receive a session,
         // including after a successful 2FA challenge.
-        before: async (session) => {
+        before: async (session, ctx) => {
           await assertActiveUser(session.userId);
+          if ((await assertDeviceAllowed(session.userId, ctx?.headers)) === "blocked") {
+            throw forbidden("DEVICE_BLOCKED", "This device has been blocked for your account. Contact the bank administrator.");
+          }
+        },
+        // Records the sign-in device; alerts only when a new device appears.
+        after: async (session, ctx) => {
+          await registerSessionDevice(session, ctx?.headers);
         },
       },
     },

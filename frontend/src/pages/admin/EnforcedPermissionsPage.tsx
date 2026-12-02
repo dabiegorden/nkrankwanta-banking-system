@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useQuery } from "@tanstack/react-query"
 import { Check, CircleAlert, Minus, ShieldCheck } from "lucide-react"
 
 import { PageHeader } from "@/components/dashboard/PageHeader"
@@ -7,7 +7,9 @@ import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { ROLE_CONFIG, USER_ROLES } from "@/lib/roles"
+import { apiErrorOf, unwrap } from "@/lib/query-client"
 import { adminUsersService } from "@/src/services/admin-users.service"
+import { queryKeys } from "@/src/services/query-keys"
 import type { UserRole } from "@/src/types/auth.types"
 
 type Permission = { id: string; label: string; roles: UserRole[] }
@@ -17,20 +19,10 @@ type Permission = { id: string; label: string; roles: UserRole[] }
  * no toggles: roles and permissions are not configurable from the browser.
  */
 export function EnforcedPermissionsPage() {
-  const [permissions, setPermissions] = useState<Permission[] | null>(null)
-  const [error, setError] = useState<string | null>(null)
-
-  useEffect(() => {
-    let active = true
-    adminUsersService.permissions().then((result) => {
-      if (!active) return
-      if (result.ok) setPermissions(result.data.permissions)
-      else setError(result.error.message)
-    })
-    return () => {
-      active = false
-    }
-  }, [])
+  // Server-enforced permissions change only with a deployment: cache for the session.
+  const query = useQuery({ queryKey: queryKeys.permissions, queryFn: () => unwrap(adminUsersService.permissions()), staleTime: Infinity })
+  const permissions: Permission[] | null = query.data?.permissions ?? null
+  const error = query.isError ? apiErrorOf(query.error).message : null
 
   return (
     <>

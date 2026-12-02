@@ -133,7 +133,7 @@ export const useAuthStore = create<AuthState & AuthActions>()(
         async signIn(credentials, { remember }) {
           const started = epoch
           set({ isLoading: true })
-          const result = await authService.login(credentials)
+          const result = await authService.login({ ...credentials, remember })
           if (started !== epoch) return result
           if (!result.ok) {
             set({ isLoading: false })

@@ -10,13 +10,24 @@ import { cn } from "@/lib/utils"
 /** Modules with a live API in this phase, per role. */
 const AVAILABLE: Record<string, { to: string; label: string }[]> = {
   administrator: [
+    { to: "/admin/customers", label: "Customers" },
+    { to: "/admin/accounts", label: "Accounts" },
     { to: "/admin/users", label: "User accounts" },
     { to: "/admin/audit-logs", label: "Security events" },
-    { to: "/admin/profile", label: "Profile & security" },
   ],
-  bank_officer: [{ to: "/officer/profile", label: "Profile & security" }],
-  collector: [{ to: "/collector/profile", label: "Profile & security" }],
-  customer: [{ to: "/customer/profile", label: "Profile & security" }],
+  bank_officer: [
+    { to: "/officer/customers", label: "Customers" },
+    { to: "/officer/accounts", label: "Accounts" },
+    { to: "/officer/profile", label: "Profile & security" },
+  ],
+  collector: [
+    { to: "/collector/customers", label: "Assigned customers" },
+    { to: "/collector/profile", label: "Profile & security" },
+  ],
+  customer: [
+    { to: "/customer/accounts", label: "My accounts" },
+    { to: "/customer/profile", label: "Profile & security" },
+  ],
 }
 
 /**

@@ -1,23 +1,26 @@
 import { Router } from "express";
 import { z } from "zod";
 import { getHealth } from "../controllers/health.controller.js";
-import { getCurrentUser } from "../controllers/me.controller.js";
+import { getCurrentUser, getMyDevices, postMyDeviceStatus, postStepUp } from "../controllers/me.controller.js";
 import { listSecurityEvents } from "../controllers/security-events.controller.js";
 import {
   createUser,
   getPermissions,
   getUser,
+  getUserDevices,
   getUsers,
   patchUser,
   postResendOnboarding,
   postRevokeSessions,
+  postUserDeviceStatus,
   postUserStatus,
 } from "../controllers/users.controller.js";
 import { ACCOUNT_STATUSES, ROLES } from "../libs/access.js";
 import { authenticate, protect, requireActiveAccount, requireRecentAuth } from "../middleware/auth.js";
-import { adminActionLimiter } from "../middleware/rate-limit.js";
+import { adminActionLimiter, stepUpLimiter } from "../middleware/rate-limit.js";
 import { validate } from "../middleware/validate.js";
 import { provisionInputSchema, statusInputSchema, updateInputSchema } from "../services/user-management.service.js";
+import bankingRoutes from "./banking.routes.js";
 
 const router = Router();
 
@@ -74,5 +77,28 @@ router.patch("/v1/admin/users/:id", adminAction, idParams, validate(updateInputS
 router.post("/v1/admin/users/:id/status", adminAction, idParams, validate(statusInputSchema, "body"), postUserStatus);
 router.post("/v1/admin/users/:id/revoke-sessions", adminAction, idParams, postRevokeSessions);
 router.post("/v1/admin/users/:id/resend-onboarding", adminAction, idParams, postResendOnboarding);
+
+// Code-only step-up and sign-in device management.
+const deviceBody = validate(z.object({ reason: z.string().trim().max(200).optional() }).strict(), "body");
+router.post("/v1/me/step-up", protect(), stepUpLimiter, validate(z.object({ code: z.string().regex(/^\d{6}$/, "Enter the 6-digit code") }).strict(), "body"), postStepUp);
+router.get("/v1/me/devices", protect(), getMyDevices);
+router.post(
+  "/v1/me/devices/:deviceId/:action",
+  protect(),
+  requireRecentAuth,
+  validate(z.object({ deviceId: z.uuid(), action: z.enum(["block", "unblock"]) }).strict(), "params"),
+  deviceBody,
+  postMyDeviceStatus,
+);
+router.get("/v1/admin/users/:id/devices", admin, idParams, getUserDevices);
+router.post(
+  "/v1/admin/users/:id/devices/:deviceId/:action",
+  adminAction,
+  validate(z.object({ id: z.string().min(1).max(64), deviceId: z.uuid(), action: z.enum(["block", "unblock"]) }).strict(), "params"),
+  deviceBody,
+  postUserDeviceStatus,
+);
+
+router.use("/v1", bankingRoutes);
 
 export default router;

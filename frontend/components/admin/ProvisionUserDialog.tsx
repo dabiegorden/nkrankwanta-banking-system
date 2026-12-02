@@ -3,6 +3,8 @@ import { useState } from "react"
 import { FormDialog } from "@/components/dashboard/FormDialog"
 import { FormGrid, SelectField, TextField } from "@/components/dashboard/FormFields"
 import { ROLE_CONFIG } from "@/lib/roles"
+import { useApiAction } from "@/hooks/use-api-action"
+import { queryKeys } from "@/src/services/query-keys"
 import { adminUsersService, type EmailDelivery, type PortalUser, type ProvisionableRole } from "@/src/services/admin-users.service"
 import type { ApiError } from "@/src/services/api-client"
 
@@ -32,7 +34,8 @@ export function ProvisionUserDialog({
   const [role, setRole] = useState<ProvisionableRole>(defaultRole ?? "bank_officer")
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [formError, setFormError] = useState<string | null>(null)
-  const [pending, setPending] = useState(false)
+  // New accounts refresh the user lists and the portal-link candidates.
+  const { run, isPending: pending } = useApiAction([queryKeys.users.all, queryKeys.customers.portalCandidates])
 
   const set = (key: keyof typeof EMPTY) => (event: { target: { value: string } }) =>
     setValues((current) => ({ ...current, [key]: event.target.value }))
@@ -55,15 +58,15 @@ export function ProvisionUserDialog({
     setErrors(found)
     setFormError(null)
     if (Object.keys(found).length) return
-    setPending(true)
-    const result = await adminUsersService.provision({
-      name: values.name.trim(),
-      email: values.email.trim(),
-      username: values.username.trim(),
-      role,
-      ...(values.phoneNumber.trim() ? { phoneNumber: values.phoneNumber.trim() } : {}),
-    })
-    setPending(false)
+    const result = await run(() =>
+      adminUsersService.provision({
+        name: values.name.trim(),
+        email: values.email.trim(),
+        username: values.username.trim(),
+        role,
+        ...(values.phoneNumber.trim() ? { phoneNumber: values.phoneNumber.trim() } : {}),
+      })
+    )
     if (result.ok) {
       onCreated(result.data.user, result.data.onboardingEmail)
       close(false)

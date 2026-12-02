@@ -15,6 +15,34 @@
       "when": 1796054104790,
       "tag": "0001_auth_guards",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796079620455,
+      "tag": "0002_banking_customers_accounts",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796079629073,
+      "tag": "0003_banking_guards",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796222810442,
+      "tag": "0004_kyc_documents_devices_step_up",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796230326206,
+      "tag": "0005_customer_status_without_suspended",
+      "breakpoints": true
     }
   ]
 }

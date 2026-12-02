@@ -25,6 +25,13 @@ export function onSessionFailure(listener: (failure: SessionFailure) => void) {
   sessionFailureListener = listener
 }
 
+let stepUpListener: (() => void) | null = null
+
+/** Called when a sensitive action needs the authenticator code again (code-only step-up). */
+export function onStepUpRequired(listener: (() => void) | null) {
+  stepUpListener = listener
+}
+
 const REQUEST_TIMEOUT_MS = 15_000
 
 export function retryAfterSeconds(response: Response): number | undefined {
@@ -34,7 +41,7 @@ export function retryAfterSeconds(response: Response): number | undefined {
 
 export async function apiRequest<T>(
   path: string,
-  options: { method?: "GET" | "POST" | "PATCH"; body?: unknown; query?: Record<string, string | number | undefined> } = {}
+  options: { method?: "GET" | "POST" | "PATCH" | "DELETE"; body?: unknown; file?: Blob; query?: Record<string, string | number | undefined> } = {}
 ): Promise<ApiResult<T>> {
   const url = new URL(`${API_BASE_URL}/api/v1${path}`)
   for (const [key, value] of Object.entries(options.query ?? {})) {
@@ -46,8 +53,8 @@ export async function apiRequest<T>(
     response = await fetch(url, {
       method: options.method ?? "GET",
       credentials: "include",
-      headers: options.body !== undefined ? { "Content-Type": "application/json" } : undefined,
-      body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+      headers: options.file ? { "Content-Type": options.file.type } : options.body !== undefined ? { "Content-Type": "application/json" } : undefined,
+      body: options.file ?? (options.body !== undefined ? JSON.stringify(options.body) : undefined),
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     })
   } catch {
@@ -71,9 +78,20 @@ export async function apiRequest<T>(
     fields: payload && !payload.ok ? payload.error.fields : undefined,
     retryAfter: retryAfterSeconds(response),
   }
+  if (error.code === "REAUTHENTICATION_REQUIRED") stepUpListener?.()
   if (response.status === 401) sessionFailureListener?.("UNAUTHENTICATED")
   else if (error.code === "ACCOUNT_INACTIVE" || error.code === "TWO_FACTOR_ENROLLMENT_REQUIRED") {
     sessionFailureListener?.(error.code)
   }
   return { ok: false, error }
+}
+
+/** Downloads a protected binary (e.g. a KYC image) with the session cookie. */
+export async function apiBlob(path: string): Promise<Blob | null> {
+  try {
+    const response = await fetch(`${API_BASE_URL}/api/v1${path}`, { credentials: "include", signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) })
+    return response.ok ? await response.blob() : null
+  } catch {
+    return null
+  }
 }

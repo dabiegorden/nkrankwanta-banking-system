@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react"
-import { ChevronLeft, ChevronRight, CircleAlert, LogIn, RotateCw, UserPlus, Users } from "lucide-react"
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query"
+import { ChevronLeft, ChevronRight, CircleAlert, RotateCw, UserPlus, Users } from "lucide-react"
 
 import { ProvisionUserDialog } from "@/components/admin/ProvisionUserDialog"
 import { UserAccountSheet } from "@/components/admin/UserAccountSheet"
@@ -14,20 +15,17 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { toast } from "@/components/ui/toast"
 import { useReauthentication } from "@/hooks/use-reauthentication"
+import { apiErrorOf, unwrap } from "@/lib/query-client"
 import { formatDate } from "@/lib/format"
 import { ACCOUNT_STATUS_LABELS, ROLE_CONFIG, USER_ROLES } from "@/lib/roles"
-import { adminUsersService, describeDelivery, type PortalUser, type ProvisionableRole } from "@/src/services/admin-users.service"
+import { adminUsersService, describeDelivery, type ProvisionableRole } from "@/src/services/admin-users.service"
 import type { ApiError } from "@/src/services/api-client"
+import { queryKeys } from "@/src/services/query-keys"
 import { useAuthStore } from "@/src/stores/authStore"
 import type { AccountStatus, UserRole } from "@/src/types/auth.types"
 
 const PAGE_SIZE = 20
 const STATUSES: AccountStatus[] = ["active", "inactive", "suspended", "archived"]
-
-type ListState =
-  | { kind: "loading" }
-  | { kind: "error"; message: string }
-  | { kind: "ready"; users: PortalUser[]; total: number }
 
 /**
  * Live directory of portal (authentication) accounts, paged and filtered by
@@ -35,14 +33,12 @@ type ListState =
  */
 export function UserDirectory({ title, description, role }: { title: string; description: string; role?: ProvisionableRole }) {
   const currentUserId = useAuthStore((s) => s.user?.id ?? "")
-  const { required, handleError, reauthenticate } = useReauthentication()
+  const { handleError } = useReauthentication()
   const [search, setSearch] = useState("")
   const [query, setQuery] = useState("")
   const [roleFilter, setRoleFilter] = useState<UserRole | "">(role ?? "")
   const [statusFilter, setStatusFilter] = useState<AccountStatus | "">("")
   const [page, setPage] = useState(1)
-  const [state, setState] = useState<ListState>({ kind: "loading" })
-  const [reloadKey, setReloadKey] = useState(0)
   const [creating, setCreating] = useState(false)
   const [selected, setSelected] = useState<string | null>(null)
 
@@ -55,20 +51,20 @@ export function UserDirectory({ title, description, role }: { title: string; des
     return () => window.clearTimeout(timer)
   }, [search])
 
-  useEffect(() => {
-    let active = true
-    adminUsersService
-      .list({ page, pageSize: PAGE_SIZE, search: query || undefined, role: roleFilter || undefined, status: statusFilter || undefined })
-      .then((result) => {
-        if (!active) return // a newer request superseded this one
-        setState(result.ok ? { kind: "ready", users: result.data.users, total: result.data.total } : { kind: "error", message: result.error.message })
-      })
-    return () => {
-      active = false
-    }
-  }, [page, query, roleFilter, statusFilter, reloadKey])
-
-  const reload = useCallback(() => setReloadKey((key) => key + 1), [])
+  // Each page/filter combination is cached; the previous page stays visible while the next loads.
+  const params = { page, pageSize: PAGE_SIZE, search: query || undefined, role: roleFilter || undefined, status: statusFilter || undefined }
+  const list = useQuery({
+    queryKey: queryKeys.users.list(params),
+    queryFn: () => unwrap(adminUsersService.list(params)),
+    placeholderData: keepPreviousData,
+  })
+  const state = list.data
+    ? ({ kind: "ready", users: list.data.users, total: list.data.total } as const)
+    : list.isError
+      ? ({ kind: "error", message: apiErrorOf(list.error).message } as const)
+      : ({ kind: "loading" } as const)
+  const queryClient = useQueryClient()
+  const reload = useCallback(() => void queryClient.invalidateQueries({ queryKey: queryKeys.users.all }), [queryClient])
   const onError = useCallback((error: ApiError) => handleError(error), [handleError])
 
   const totalPages = state.kind === "ready" ? Math.max(1, Math.ceil(state.total / PAGE_SIZE)) : 1
@@ -86,18 +82,6 @@ export function UserDirectory({ title, description, role }: { title: string; des
         }
       />
 
-      {required && (
-        <Alert className="border-warning/40 bg-warning/10 text-warning" role="alert">
-          <LogIn aria-hidden="true" />
-          <AlertTitle>Sign in again to continue</AlertTitle>
-          <AlertDescription>For your security, changes to user accounts require a recent sign-in with your authenticator.</AlertDescription>
-          <AlertAction>
-            <Button size="sm" onClick={reauthenticate}>
-              Sign in again
-            </Button>
-          </AlertAction>
-        </Alert>
-      )}
 
       <section aria-label={`${title} list`} className="flex flex-col gap-4 rounded-xl border border-border bg-card p-4 sm:p-5">
         <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end">
@@ -239,7 +223,7 @@ export function UserDirectory({ title, description, role }: { title: string; des
           reload()
         }}
       />
-      <UserAccountSheet userId={selected} currentUserId={currentUserId} onClose={() => setSelected(null)} onChanged={reload} onError={onError} />
+      <UserAccountSheet userId={selected} currentUserId={currentUserId} onClose={() => setSelected(null)} onError={onError} />
     </>
   )
 }

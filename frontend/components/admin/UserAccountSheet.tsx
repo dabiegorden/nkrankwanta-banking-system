@@ -1,9 +1,11 @@
-import { useEffect, useState } from "react"
+import { useCallback, useState } from "react"
+import { useQuery } from "@tanstack/react-query"
 import { Ban, CircleAlert, LogOut, MailPlus, Pencil, ShieldCheck } from "lucide-react"
 
 import { ConfirmDialog } from "@/components/dashboard/ConfirmDialog"
 import { DetailList } from "@/components/dashboard/DetailList"
 import { DetailSheet } from "@/components/dashboard/DetailSheet"
+import { DevicesPanel } from "@/components/dashboard/DevicesPanel"
 import { FormDialog } from "@/components/dashboard/FormDialog"
 import { FormGrid, TextField } from "@/components/dashboard/FormFields"
 import { StatusBadge } from "@/components/dashboard/StatusBadge"
@@ -11,11 +13,15 @@ import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { toast } from "@/components/ui/toast"
+import { useApiAction } from "@/hooks/use-api-action"
 import { formatDateTime } from "@/lib/format"
+import { apiErrorOf, unwrap } from "@/lib/query-client"
 import { ACCOUNT_STATUS_LABELS, ROLE_CONFIG } from "@/lib/roles"
 import { describeEvent } from "@/components/admin/security-event-labels"
 import { adminUsersService, describeDelivery, type PortalUser, type SecurityEvent } from "@/src/services/admin-users.service"
 import type { ApiError } from "@/src/services/api-client"
+import { queryKeys } from "@/src/services/query-keys"
+import { securityService } from "@/src/services/security.service"
 import type { AccountStatus } from "@/src/types/auth.types"
 
 /** Transitions the server allows (archived is terminal). */
@@ -40,44 +46,25 @@ export function UserAccountSheet({
   userId,
   currentUserId,
   onClose,
-  onChanged,
   onError,
 }: {
   userId: string | null
   currentUserId: string
   onClose: () => void
-  onChanged: () => void
   onError: (error: ApiError) => boolean
 }) {
-  const [details, setDetails] = useState<Details | null>(null)
-  const [loadError, setLoadError] = useState<string | null>(null)
   const [statusTarget, setStatusTarget] = useState<AccountStatus | null>(null)
   const [confirmRevoke, setConfirmRevoke] = useState(false)
   const [editing, setEditing] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const [reloadKey, setReloadKey] = useState(0)
-
-  useEffect(() => {
-    if (!userId) return
-    let active = true
-    adminUsersService.get(userId).then((result) => {
-      if (!active) return
-      if (result.ok) {
-        setDetails(result.data)
-        setLoadError(null)
-      } else if (!onError(result.error)) setLoadError(result.error.message)
-    })
-    return () => {
-      active = false
-      setDetails(null)
-      setLoadError(null)
-    }
-  }, [userId, reloadKey, onError])
-
-  const refresh = () => {
-    setReloadKey((key) => key + 1)
-    onChanged()
-  }
+  const query = useQuery({
+    queryKey: queryKeys.users.detail(userId ?? ""),
+    queryFn: () => unwrap(adminUsersService.get(userId ?? "")),
+    enabled: userId !== null,
+  })
+  const details: Details | null = query.data ?? null
+  const loadError = query.isError ? apiErrorOf(query.error).message : null
+  // Every change refreshes all user lists, this record and its devices.
+  const { run, isPending: busy } = useApiAction([queryKeys.users.all])
 
   function fail(error: ApiError) {
     if (!onError(error)) toast.add({ title: "Action not completed", description: error.message, type: "error" })
@@ -86,10 +73,11 @@ export function UserAccountSheet({
 
   const user = details?.user
   const isSelf = user?.id === currentUserId
+  const loadDevices = useCallback(() => securityService.userDevices(userId ?? ""), [userId])
 
   async function changeStatus(reason: string) {
     if (!user || !statusTarget) return false
-    const result = await adminUsersService.setStatus(user.id, statusTarget, reason)
+    const result = await run(() => adminUsersService.setStatus(user.id, statusTarget, reason))
     if (!result.ok) return fail(result.error)
     const revoked = result.data.revokedSessions
     toast.add({
@@ -97,24 +85,20 @@ export function UserAccountSheet({
       description: revoked ? `${revoked} active session${revoked === 1 ? "" : "s"} revoked.` : undefined,
       type: "success",
     })
-    refresh()
     return true
   }
 
   async function revokeSessions() {
     if (!user) return false
-    const result = await adminUsersService.revokeSessions(user.id)
+    const result = await run(() => adminUsersService.revokeSessions(user.id))
     if (!result.ok) return fail(result.error)
     toast.add({ title: "Sessions revoked", description: `${result.data.revokedSessions} session(s) signed out.`, type: "success" })
-    refresh()
     return true
   }
 
   async function resendOnboarding() {
     if (!user) return
-    setBusy(true)
-    const result = await adminUsersService.resendOnboarding(user.id)
-    setBusy(false)
+    const result = await run(() => adminUsersService.resendOnboarding(user.id))
     if (!result.ok) return fail(result.error)
     const outcome = describeDelivery(result.data.onboardingEmail)
     toast.add({ title: outcome.ok ? "Onboarding email" : "Email not sent", description: outcome.message, type: outcome.ok ? "success" : "error" })
@@ -196,6 +180,17 @@ export function UserAccountSheet({
               { label: "Banking record", value: "Not linked yet (later phase)" },
             ]}
           />
+          {!isSelf && (
+            <section>
+              <h3 className="text-sm font-bold">Sign-in devices</h3>
+              <DevicesPanel
+                queryKey={queryKeys.users.devices(user.id)}
+                load={loadDevices}
+                setStatus={(device, action, reason) => securityService.setUserDevice(user.id, device.id, action, reason || undefined)}
+                allowUnblock
+              />
+            </section>
+          )}
           <section>
             <h3 className="text-sm font-bold">Recent security activity by this user</h3>
             {details.recentEvents.length === 0 ? (
@@ -246,7 +241,7 @@ export function UserAccountSheet({
           onConfirm={revokeSessions}
         />
       )}
-      {user && editing && <EditUserDialog user={user} onClose={() => setEditing(false)} onSaved={refresh} onError={onError} />}
+      {user && editing && <EditUserDialog user={user} onClose={() => setEditing(false)} onError={onError} />}
     </DetailSheet>
   )
 }
@@ -254,30 +249,27 @@ export function UserAccountSheet({
 function EditUserDialog({
   user,
   onClose,
-  onSaved,
   onError,
 }: {
   user: PortalUser
   onClose: () => void
-  onSaved: () => void
   onError: (error: ApiError) => boolean
 }) {
   const [name, setName] = useState(user.name)
   const [phone, setPhone] = useState("")
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [formError, setFormError] = useState<string | null>(null)
-  const [pending, setPending] = useState(false)
+  const { run, isPending: pending } = useApiAction([queryKeys.users.all])
 
   async function submit() {
-    setPending(true)
-    const result = await adminUsersService.update(user.id, {
-      ...(name.trim() !== user.name ? { name: name.trim() } : {}),
-      ...(phone.trim() ? { phoneNumber: phone.trim() } : {}),
-    })
-    setPending(false)
+    const result = await run(() =>
+      adminUsersService.update(user.id, {
+        ...(name.trim() !== user.name ? { name: name.trim() } : {}),
+        ...(phone.trim() ? { phoneNumber: phone.trim() } : {}),
+      })
+    )
     if (result.ok) {
       toast.add({ title: "Details updated", type: "success" })
-      onSaved()
       return onClose()
     }
     if (onError(result.error)) return onClose()

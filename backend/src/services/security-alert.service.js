@@ -33,15 +33,15 @@ export function describeDevice(userAgent) {
  * alert cannot leave authentication in an inconsistent state.
  *
  * @param {{ id: string, email: string, phoneNumber?: string | null, phoneNumberVerified?: boolean }} user
- * @param {"loginAlert" | "passwordChanged" | "passwordResetCompleted" | "twoFactorEnabled" | "securityChange"} kind
+ * @param {"loginAlert" | "newDeviceSignIn" | "passwordChanged" | "passwordResetCompleted" | "twoFactorEnabled" | "securityChange"} kind
  * @param {{ dedupeKey: string, headers?: Headers | object, description?: string }} options
  */
-export async function notifySecurityEvent(user, kind, { dedupeKey, headers, description }) {
+export async function notifySecurityEvent(user, kind, { dedupeKey, headers, description, extra }) {
   if (!user?.email) return { email: "skipped", sms: "skipped" };
-  if (kind === "loginAlert" && !config.loginAlertsEnabled) return { email: "disabled", sms: "disabled" };
+  if ((kind === "loginAlert" || kind === "newDeviceSignIn") && !config.loginAlertsEnabled) return { email: "disabled", sms: "disabled" };
 
   const { ipAddress, userAgent } = requestInfo(headers);
-  const details = { occurredAt: new Date(), device: describeDevice(userAgent), ipAddress, description };
+  const details = { occurredAt: new Date(), device: describeDevice(userAgent), ipAddress, description, ...extra };
 
   const emailResult = await sendTemplatedEmail({
     to: user.email,

@@ -14,6 +14,7 @@ import {
 import { apiLimiter, authRouteLimiters } from "./middleware/rate-limit.js";
 import { errorHandler, notFound } from "./middleware/error.js";
 import routes from "./routes/index.js";
+import { ensureDeviceKey } from "./services/device.service.js";
 
 export const app = express();
 
@@ -30,6 +31,7 @@ for (const [path, ...limiters] of authRouteLimiters)
 
 // Better Auth must receive the raw request body, so it is mounted before any
 // body parser (Express 5 wildcard syntax).
+app.use("/api/auth", ensureDeviceKey);
 app.all("/api/auth/{*any}", toNodeHandler(auth));
 
 app.use(compression());

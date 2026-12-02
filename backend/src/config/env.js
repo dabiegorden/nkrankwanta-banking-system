@@ -34,9 +34,10 @@ const schema = z.object({
   // Express "trust proxy" setting. Leave unset unless the deployment sits
   // behind a known reverse proxy (e.g. "1" for one hop).
   TRUST_PROXY: z.string().optional(),
-  SESSION_EXPIRES_IN_SECONDS: z.coerce.number().int().min(900).default(8 * 60 * 60),
+  // "Keep me signed in" sessions last up to 7 days, extended while in use.
+  SESSION_EXPIRES_IN_SECONDS: z.coerce.number().int().min(900).default(7 * 24 * 60 * 60),
   SESSION_UPDATE_AGE_SECONDS: z.coerce.number().int().min(60).default(30 * 60),
-  // Sensitive administrative actions require a sign-in at most this old.
+  // Sensitive actions need a sign-in or authenticator-code confirmation at most this old.
   RECENT_AUTH_MAX_AGE_SECONDS: z.coerce.number().int().min(300).default(30 * 60),
   RESEND_API_KEY: z.string().min(1),
   RESEND_FROM_EMAIL: z.string().min(3),
@@ -45,6 +46,10 @@ const schema = z.object({
   // SMS is chargeable, so real delivery is opt-in.
   SMS_ENABLED: bool(false),
   LOGIN_ALERTS_ENABLED: bool(true),
+  // Private KYC document storage. Without these, uploads are refused (never stored elsewhere).
+  CLOUDINARY_CLOUD_NAME: z.string().optional(),
+  CLOUDINARY_API_KEY: z.string().optional(),
+  CLOUDINARY_API_SECRET: z.string().optional(),
 });
 
 const parsed = schema.safeParse(process.env);
@@ -93,4 +98,16 @@ export const config = Object.freeze({
     transport: env.NODE_ENV === "test" ? "capture" : env.SMS_ENABLED ? "arkesel" : "disabled",
   },
   loginAlertsEnabled: env.LOGIN_ALERTS_ENABLED,
+  documents: {
+    cloudName: env.CLOUDINARY_CLOUD_NAME,
+    apiKey: env.CLOUDINARY_API_KEY,
+    apiSecret: env.CLOUDINARY_API_SECRET,
+    // Tests keep documents in memory and never reach the provider.
+    transport:
+      env.NODE_ENV === "test"
+        ? "memory"
+        : env.CLOUDINARY_CLOUD_NAME && env.CLOUDINARY_API_KEY && env.CLOUDINARY_API_SECRET
+          ? "cloudinary"
+          : "disabled",
+  },
 });

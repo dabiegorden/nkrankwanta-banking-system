@@ -1,4 +1,5 @@
-import { useEffect, useState, type FormEvent } from "react"
+import { useState, type FormEvent } from "react"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { CircleAlert, KeyRound, LogOut, MonitorSmartphone, ShieldCheck, UserRound } from "lucide-react"
 import { useNavigate } from "react-router"
 
@@ -17,7 +18,10 @@ import { toast } from "@/components/ui/toast"
 import { formatDateTime } from "@/lib/format"
 import { meetsPasswordPolicy } from "@/lib/password-policy"
 import { ACCOUNT_STATUS_LABELS, ROLE_CONFIG } from "@/lib/roles"
+import { DevicesPanel } from "@/components/dashboard/DevicesPanel"
 import { accountSecurity } from "@/src/services/http-auth.service"
+import { queryKeys } from "@/src/services/query-keys"
+import { securityService } from "@/src/services/security.service"
 import { useAuthStore } from "@/src/stores/authStore"
 import type { ActiveSession } from "@/src/types/auth.types"
 
@@ -95,6 +99,18 @@ export function AccountProfilePage() {
         <div className="flex min-w-0 flex-col gap-6">
           <ChangePasswordCard />
           <SessionsCard />
+          <SectionCard
+            title="Sign-in devices"
+            icon={MonitorSmartphone}
+            description="Every browser or phone that has signed in to your account. You get an email when a new device signs in. Block any device you do not recognise."
+          >
+            <DevicesPanel
+              queryKey={queryKeys.self.devices}
+              load={securityService.myDevices}
+              setStatus={(device, action) => securityService.setMyDevice(device.id, action)}
+              allowUnblock
+            />
+          </SectionCard>
         </div>
       </div>
     </>
@@ -109,7 +125,20 @@ function ChangePasswordCard() {
   const [confirm, setConfirm] = useState("")
   const [errors, setErrors] = useState<PasswordErrors>({})
   const [formError, setFormError] = useState<string | null>(null)
-  const [pending, setPending] = useState(false)
+  const queryClient = useQueryClient()
+  const change = useMutation({
+    mutationFn: async (values: { current: string; next: string }) => {
+      const result = await accountSecurity.changePassword(values.current, values.next)
+      if (!result.ok) throw new Error(result.error.message)
+    },
+    // Other sessions are signed out, so the session and device lists change.
+    onSuccess: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKeys.self.sessions }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.self.devices }),
+      ]),
+  })
+  const pending = change.isPending
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -122,11 +151,13 @@ function ChangePasswordCard() {
     setErrors(found)
     setFormError(null)
     if (Object.keys(found).length) return
-    setPending(true)
-    const result = await accountSecurity.changePassword(current, next)
-    setPending(false)
+    try {
+      await change.mutateAsync({ current, next })
+    } catch (failure) {
+      setCurrent("")
+      return setFormError(failure instanceof Error ? failure.message : "Your password could not be changed.")
+    }
     setCurrent("")
-    if (!result.ok) return setFormError(result.error.message)
     setNext("")
     setConfirm("")
     toast.add({ title: "Password changed", description: "Your other sessions have been signed out.", type: "success" })
@@ -171,42 +202,36 @@ function ChangePasswordCard() {
 }
 
 function SessionsCard() {
-  const [sessions, setSessions] = useState<ActiveSession[] | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [pending, setPending] = useState<string | null>(null)
-  const [reloadKey, setReloadKey] = useState(0)
-  const load = () => setReloadKey((key) => key + 1)
+  const queryClient = useQueryClient()
+  const query = useQuery({
+    queryKey: queryKeys.self.sessions,
+    queryFn: async () => {
+      const result = await accountSecurity.listSessions()
+      if (!result.ok) throw new Error(result.error.message)
+      return result.data
+    },
+    // Session handles are discarded as soon as the card unmounts.
+    gcTime: 0,
+  })
+  const sessions: ActiveSession[] | null = query.data ?? null
+  const error = query.isError ? query.error.message : null
 
-  useEffect(() => {
-    let active = true
-    accountSecurity.listSessions().then((result) => {
-      if (!active) return
-      if (result.ok) {
-        setSessions(result.data)
-        setError(null)
-      } else setError(result.error.message)
-    })
-    // Session handles are discarded with the component.
-    return () => {
-      active = false
-    }
-  }, [reloadKey])
-
-  async function revoke(session: ActiveSession) {
-    setPending(session.id)
-    const result = await accountSecurity.revokeSession(session.token)
-    setPending(null)
-    toast.add(result.ok ? { title: "Session signed out", type: "success" } : { title: "Action not completed", description: result.error.message, type: "error" })
-    load()
-  }
-
-  async function revokeOthers() {
-    setPending("others")
-    const result = await accountSecurity.revokeOtherSessions()
-    setPending(null)
-    toast.add(result.ok ? { title: "Other sessions signed out", type: "success" } : { title: "Action not completed", description: result.error.message, type: "error" })
-    load()
-  }
+  const signOutMutation = useMutation({
+    mutationFn: async (target: ActiveSession | "others") => {
+      const result = target === "others" ? await accountSecurity.revokeOtherSessions() : await accountSecurity.revokeSession(target.token)
+      if (!result.ok) throw new Error(result.error.message)
+    },
+    onSuccess: (_data, target) => toast.add({ title: target === "others" ? "Other sessions signed out" : "Session signed out", type: "success" }),
+    onError: (failure) => toast.add({ title: "Action not completed", description: failure.message, type: "error" }),
+    onSettled: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKeys.self.sessions }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.self.devices }),
+      ]),
+  })
+  const pending = signOutMutation.isPending ? (signOutMutation.variables === "others" ? "others" : signOutMutation.variables?.id ?? null) : null
+  const revoke = (session: ActiveSession) => signOutMutation.mutate(session)
+  const revokeOthers = () => signOutMutation.mutate("others")
 
   const others = sessions?.filter((s) => !s.current).length ?? 0
 

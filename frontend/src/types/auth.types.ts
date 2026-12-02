@@ -55,6 +55,8 @@ export interface LoginCredentials {
   /** Username or email address. */
   identifier: string
   password: string
+  /** Live: keep the session after the browser closes (up to 7 days of use). */
+  remember?: boolean
 }
 
 /** What a password sign-in leads to. Only "authenticated" is a full session. */

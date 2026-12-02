@@ -5,6 +5,7 @@ import { Outlet, useNavigation } from "react-router"
 import { DashboardHeader } from "@/components/dashboard/DashboardHeader"
 import { DashboardSidebar } from "@/components/dashboard/DashboardSidebar"
 import { PortalContext, type PortalConfig } from "@/components/dashboard/portal"
+import { StepUpDialog } from "@/components/auth/StepUpDialog"
 import { BrandMark } from "@/components/BrandLogo"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
@@ -98,6 +99,7 @@ function DashboardShell({
             </SidebarInset>
           </SidebarProvider>
         </TooltipProvider>
+        {!IS_DEMO && <StepUpDialog />}
       </Toaster>
     </PortalContext.Provider>
   )

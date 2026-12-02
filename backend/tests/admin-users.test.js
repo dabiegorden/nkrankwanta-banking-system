@@ -5,7 +5,7 @@
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { Client, setBaseUrl, totpFromUri } from "./helpers.js";
+import { Client, setBaseUrl, totpFromUri, wrongCode } from "./helpers.js";
 
 process.env.NODE_ENV = "test";
 process.env.SMS_ENABLED = "false";
@@ -32,6 +32,7 @@ const staff = { name: "Test Staff", email: `stf-${SUFFIX}@${DOMAIN}`, username: 
 const adminClient = new Client();
 const staffClient = new Client();
 let adminTotp;
+let staffTotp;
 
 const setUser = (id, values) => db.update(schema.user).set(values).where(eq(schema.user.id, id));
 const lastEmail = (to, template) => emailOutbox.all().filter((m) => m.to === to && m.template === template).at(-1);
@@ -64,7 +65,7 @@ before(async () => {
     await setUser(result.userId, { emailVerified: true });
   }
   adminTotp = await signInFully(adminClient, admin);
-  await signInFully(staffClient, staff);
+  staffTotp = await signInFully(staffClient, staff);
 });
 
 after(async () => {
@@ -242,8 +243,50 @@ test("sensitive administrative actions require a recent sign-in", async () => {
   assert.equal(res.status, 403);
   assert.equal(res.body.error.code, "REAUTHENTICATION_REQUIRED");
   assert.equal((await adminClient.get("/api/v1/admin/users")).status, 200, "reading still allowed");
-  await adminClient.post("/api/auth/sign-out");
-  await signInFully(adminClient, admin, adminTotp);
+
+  // Code-only step-up: a wrong code is refused; the current code unlocks the action.
+  const wrong = await adminClient.post("/api/v1/me/step-up", { code: "12345" });
+  assert.equal(wrong.status, 400);
+  const bad = await adminClient.post("/api/v1/me/step-up", { code: totpFromUri(adminTotp) === "000000" ? "111111" : "000000" });
+  assert.equal(bad.body.error.code, "INVALID_CODE");
+  const ok = await adminClient.post("/api/v1/me/step-up", { code: totpFromUri(adminTotp) });
+  assert.equal(ok.status, 200, ok.text);
+  const retry = await adminClient.post(`/api/v1/admin/users/${ids.collector}/resend-onboarding`);
+  assert.notEqual(retry.body?.error?.code, "REAUTHENTICATION_REQUIRED");
+  await signInFully(staffClient, staff, staffTotp); // sessions were revoked by an earlier test
+  assert.equal((await staffClient.post("/api/v1/me/step-up", { code: wrongCode(totpFromUri(staffTotp)) })).body.error.code, "INVALID_CODE");
+});
+
+test("devices: recorded per browser, listed, and blockable by the owner and administrators", async () => {
+  const mine = await staffClient.get("/api/v1/me/devices");
+  assert.equal(mine.status, 200);
+  const current = mine.body.data.devices.find((d) => d.current);
+  assert.ok(current, "current device marked");
+  assert.match(current.label, / on |browser/i);
+  assert.ok(!JSON.stringify(mine.body).includes("Hash"), "device key hash never returned");
+  const self = await staffClient.post(`/api/v1/me/devices/${current.id}/block`);
+  assert.equal(self.body.error.code, "CURRENT_DEVICE");
+
+  const listed = await adminClient.get(`/api/v1/admin/users/${ids.staff}/devices`);
+  assert.equal(listed.status, 200);
+  assert.ok(listed.body.data.devices.some((d) => d.id === current.id));
+  assert.equal((await staffClient.get(`/api/v1/admin/users/${ids.admin}/devices`)).status, 403);
+
+  const blocked = await adminClient.post(`/api/v1/admin/users/${ids.staff}/devices/${current.id}/block`, { reason: "Lost laptop" });
+  assert.equal(blocked.status, 200, blocked.text);
+  assert.ok(blocked.body.data.revokedSessions >= 1);
+  assert.equal((await staffClient.get("/api/v1/me")).status, 401, "blocked device sessions are revoked");
+
+  // The blocked browser cannot start a new session, even with the right password and code.
+  const signIn = await staffClient.post("/api/auth/sign-in/username", { username: staff.username, password: staff.password });
+  assert.equal(signIn.status, 403, signIn.text);
+  assert.equal(signIn.body.code, "DEVICE_BLOCKED");
+  assert.ok(!staffClient.jar.has("nkb.two_factor"), "no 2FA challenge is issued to a blocked device");
+  assert.equal((await staffClient.get("/api/v1/me")).status, 401);
+
+  assert.equal((await adminClient.post(`/api/v1/admin/users/${ids.staff}/devices/${current.id}/unblock`)).status, 200);
+  await signInFully(staffClient, staff, staffTotp);
+  assert.equal((await staffClient.get("/api/v1/me")).status, 200);
 });
 
 test("security events are filterable and contain no secrets", async () => {

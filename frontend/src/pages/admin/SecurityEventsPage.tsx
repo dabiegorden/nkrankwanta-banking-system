@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react"
+import { useState } from "react"
+import { keepPreviousData, useQuery } from "@tanstack/react-query"
 import { ChevronLeft, ChevronRight, CircleAlert, RotateCw, ShieldAlert } from "lucide-react"
 
 import { describeEvent, EVENT_CATEGORIES } from "@/components/admin/security-event-labels"
@@ -13,7 +14,9 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import type { Tone } from "@/lib/banking-labels"
 import { formatDateTime } from "@/lib/format"
 import { isUserRole, ROLE_CONFIG } from "@/lib/roles"
-import { adminUsersService, type SecurityEvent } from "@/src/services/admin-users.service"
+import { apiErrorOf, unwrap } from "@/lib/query-client"
+import { queryKeys } from "@/src/services/query-keys"
+import { adminUsersService } from "@/src/services/admin-users.service"
 
 const PAGE_SIZE = 25
 const OUTCOME_TONES: Record<string, Tone> = { success: "success", accepted: "info", failure: "danger", denied: "warning", skipped: "neutral" }
@@ -27,8 +30,6 @@ function summarize(metadata: Record<string, unknown>): string {
     .join(" · ")
 }
 
-type ListState = { kind: "loading" } | { kind: "error"; message: string } | { kind: "ready"; events: SecurityEvent[]; hasMore: boolean }
-
 /**
  * Live authentication security events from the append-only audit log.
  * Banking audit trails are connected in a later phase.
@@ -37,27 +38,19 @@ export function SecurityEventsPage() {
   const [category, setCategory] = useState("")
   const [outcome, setOutcome] = useState("")
   const [offset, setOffset] = useState(0)
-  const [state, setState] = useState<ListState>({ kind: "loading" })
-  const [reloadKey, setReloadKey] = useState(0)
-
-  useEffect(() => {
-    let active = true
-    adminUsersService
-      .securityEvents({ limit: PAGE_SIZE, offset, category: category || undefined, outcome: outcome || undefined })
-      .then((result) => {
-        if (!active) return
-        setState(
-          result.ok
-            ? { kind: "ready", events: result.data.events, hasMore: result.data.hasMore }
-            : { kind: "error", message: result.error.message }
-        )
-      })
-    return () => {
-      active = false
-    }
-  }, [category, outcome, offset, reloadKey])
-
-  const reload = () => setReloadKey((key) => key + 1)
+  const params = { limit: PAGE_SIZE, offset, category: category || undefined, outcome: outcome || undefined }
+  const query = useQuery({
+    queryKey: queryKeys.securityEvents(params),
+    queryFn: () => unwrap(adminUsersService.securityEvents(params)),
+    placeholderData: keepPreviousData,
+    staleTime: 0, // the log is append-only and should always be current
+  })
+  const state = query.data
+    ? ({ kind: "ready", events: query.data.events, hasMore: query.data.hasMore } as const)
+    : query.isError
+      ? ({ kind: "error", message: apiErrorOf(query.error).message } as const)
+      : ({ kind: "loading" } as const)
+  const reload = () => void query.refetch()
 
   return (
     <>
