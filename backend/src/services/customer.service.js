@@ -16,6 +16,7 @@ import { bankAccount, customer, customerKyc, kycDocument } from "../models/banki
 import { listEntityEvents, recordBankingEvent } from "./banking-audit.service.js";
 import { notifyCustomer } from "./banking-notification.service.js";
 import { deleteDocument } from "./document-storage.service.js";
+import { fieldRecordCount } from "./field-operations.service.js";
 import { currentDocuments, hasAllDocuments } from "./kyc-document.service.js";
 import { normalizeGhanaPhone } from "./sms.service.js";
 import { provisionUser } from "./user-management.service.js";
@@ -438,6 +439,8 @@ export async function deleteCustomer(id, { reason: why }, context) {
     if (!current) throw notFound();
     const [{ total }] = await tx.select({ total: count() }).from(bankAccount).where(eq(bankAccount.customerId, id));
     if (total > 0) throw conflict("CUSTOMER_HAS_ACCOUNTS", "This customer has bank accounts, so the record cannot be deleted. Archive it instead.");
+    const { assignments } = await fieldRecordCount(tx, { customerId: id });
+    if (assignments > 0) throw conflict("CUSTOMER_HAS_FIELD_RECORDS", "Field visits exist for this customer, so the record cannot be deleted. Archive it instead.");
     const documents = await tx.delete(kycDocument).where(eq(kycDocument.customerId, id)).returning({ key: kycDocument.storageKey });
     await tx.delete(customerKyc).where(eq(customerKyc.customerId, id));
     await tx.delete(customer).where(eq(customer.id, id));

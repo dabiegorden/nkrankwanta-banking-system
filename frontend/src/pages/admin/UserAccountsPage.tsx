@@ -20,14 +20,3 @@ export function OfficerAccountsPage() {
     />
   )
 }
-
-/** Live: Collector sign-in identities only (no collections or assignments yet). */
-export function CollectorAccountsPage() {
-  return (
-    <UserDirectory
-      role="collector"
-      title="Collectors"
-      description="Collector portal accounts. Assigned customers and collection performance appear once field operations are connected."
-    />
-  )
-}

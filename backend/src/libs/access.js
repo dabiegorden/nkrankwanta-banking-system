@@ -45,4 +45,13 @@ export const ENFORCED_PERMISSIONS = Object.freeze([
   { id: "accounts.manage", label: "Open, edit, suspend, close or delete (no transactions) bank accounts", roles: ["administrator"] },
   { id: "portal.suspend", label: "Suspend or reactivate a customer's portal sign-in", roles: ["administrator"] },
   { id: "customer.self", label: "View own linked customer record and accounts", roles: ["customer"] },
+  { id: "collectors.read", label: "View Collectors with their field workload and submitted collection totals", roles: ["administrator", "bank_officer"] },
+  { id: "collectors.profile", label: "Update a Collector's operational profile (operating area, notes)", roles: ["administrator"] },
+  { id: "assignments.read", label: "View field assignments and visits (Collectors: their own only)", roles: ["administrator", "bank_officer", "collector"] },
+  { id: "assignments.manage", label: "Create, edit, reassign and cancel field assignments", roles: ["administrator"] },
+  { id: "assignments.work", label: "Start own assignments and record field visits", roles: ["collector"] },
+  { id: "assignments.review", label: "Complete nonfinancial visits or return visits for follow-up (10-500 character notes)", roles: ["bank_officer"] },
+  { id: "collections.submit", label: "Submit deposit collections as pending verification (no approval, no balance change)", roles: ["collector"] },
+  { id: "collections.read", label: "View pending collections and acknowledgments (Collectors: their own only)", roles: ["administrator", "bank_officer", "collector"] },
+  { id: "customer.collections", label: "View own submitted collections and their verification status", roles: ["customer"] },
 ]);

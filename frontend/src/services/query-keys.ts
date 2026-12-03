@@ -15,6 +15,24 @@ export const queryKeys = {
     all: ["accounts"] as const,
     list: (params: Record<string, unknown>) => ["accounts", "list", params] as const,
   },
+  operations: ["operations"] as const,
+  collectors: {
+    all: ["collectors"] as const,
+    list: (params: Record<string, unknown>) => ["collectors", "list", params] as const,
+    detail: (id: string) => ["collectors", "detail", id] as const,
+  },
+  /** Field work: assignments, visits and collections change together, so they share one root. */
+  field: {
+    all: ["field"] as const,
+    assignments: (params: Record<string, unknown>) => ["field", "assignments", params] as const,
+    assignment: (id: string) => ["field", "assignment", id] as const,
+    visits: (params: Record<string, unknown>) => ["field", "visits", params] as const,
+    collections: (params: Record<string, unknown>) => ["field", "collections", params] as const,
+    collection: (id: string) => ["field", "collection", id] as const,
+    acknowledgment: (id: string) => ["field", "acknowledgment", id] as const,
+    daily: (params: Record<string, unknown>) => ["field", "daily", params] as const,
+    mine: (params: Record<string, unknown>) => ["field", "mine", params] as const,
+  },
   self: {
     customer: ["self", "customer"] as const,
     accounts: ["self", "accounts"] as const,

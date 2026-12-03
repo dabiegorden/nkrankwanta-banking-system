@@ -150,7 +150,7 @@ export type OwnAccount = Required<Pick<AccountRecord, "id" | "accountNumber" | "
 const enc = encodeURIComponent
 
 export const customerAccountsService = {
-  listCustomers: (query: { page: number; pageSize: number; search?: string; status?: string; kycStatus?: string; sort?: string }) =>
+  listCustomers: (query: { page: number; pageSize: number; search?: string; status?: string; kycStatus?: string; collectorId?: string; sort?: string }) =>
     apiRequest<{ customers: CustomerRecord[]; total: number; page: number; pageSize: number; counts: Record<string, number> }>("/customers", { query }),
   getCustomer: (id: string) => apiRequest<CustomerDetails>(`/customers/${enc(id)}`),
   createCustomer: (input: CustomerInput & { requestKey: string }) =>

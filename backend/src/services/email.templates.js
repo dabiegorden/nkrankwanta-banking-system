@@ -200,6 +200,47 @@ export const emailTemplates = {
     }),
   }),
 
+  // Field operations (Phase 9B). Collector notices carry references only, never customer contact or KYC data.
+  fieldAssignmentNotice: ({ name, event, reference, customerReference, purpose, scheduledFor, reason }) => {
+    const intro = {
+      created: "A field visit has been assigned to you. Open My Assignments in the portal for the instructions.",
+      reassigned: "A field visit previously assigned to you has been reassigned to another Collector. Do not visit or collect for it.",
+      cancelled: "A field visit assigned to you has been cancelled. Do not visit or collect for it.",
+      returned: "A Bank Officer reviewed your visit report and returned it for follow-up. Open My Assignments for the review notes.",
+    }[event];
+    return {
+      subject: `${BRAND}: field visit ${reference} ${event === "created" ? "assigned" : event}`,
+      ...layout({
+        heading: `Hello ${name}`,
+        intro,
+        rows: [
+          ["Assignment", reference],
+          ["Customer reference", customerReference],
+          ["Purpose", purpose],
+          ["Scheduled for", scheduledFor],
+          ...(reason ? [["Reason / notes", reason]] : []),
+        ],
+        outro: "This is an operational notice. Never share your password or authenticator codes.",
+      }),
+    };
+  },
+
+  collectionSubmitted: ({ name, reference, amount, maskedAccount, collectedAt }) => ({
+    subject: `${BRAND}: collection ${reference} recorded, pending verification`,
+    ...layout({
+      heading: `Hello ${name}`,
+      intro:
+        "A bank Collector recorded a collection from you. It is PENDING INDEPENDENT VERIFICATION and has not yet been credited. This message is not a receipt.",
+      rows: [
+        ["Transaction reference", reference],
+        ["Amount", amount],
+        ["Account", maskedAccount],
+        ["Collected", collectedAt],
+      ],
+      outro: "If you did not hand over this amount, contact the bank immediately and quote the reference.",
+    }),
+  }),
+
   newDeviceSignIn: ({ deviceLabel, ...details }) => ({
     subject: `${BRAND}: sign-in from a new device`,
     ...layout({

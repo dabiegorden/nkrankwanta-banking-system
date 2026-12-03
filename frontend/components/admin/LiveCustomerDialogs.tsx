@@ -3,6 +3,7 @@ import { useMutation, useQuery } from "@tanstack/react-query"
 
 import { FormDialog } from "@/components/dashboard/FormDialog"
 import { CheckboxField, FormGrid, SelectField, TextareaField, TextField } from "@/components/dashboard/FormFields"
+import { useOpenReset } from "@/hooks/use-open-reset"
 import { apiErrorOf, unwrap } from "@/lib/query-client"
 import { adminUsersService, describeDelivery } from "@/src/services/admin-users.service"
 import type { ApiError, ApiResult } from "@/src/services/api-client"
@@ -54,15 +55,6 @@ function useSubmit(onError: DialogProps["onError"]) {
     setFields({})
   }
   return { pending, error, fields, submit, reset }
-}
-
-/** Runs `reset` when the dialog opens (state adjusted during render, not in an effect). */
-function useOpenReset(open: boolean, reset: () => void) {
-  const [wasOpen, setWasOpen] = useState(open)
-  if (open !== wasOpen) {
-    setWasOpen(open)
-    if (open) reset()
-  }
 }
 
 const prevent = (fn: () => void) => (event?: FormEvent) => {

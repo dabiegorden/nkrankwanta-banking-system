@@ -76,6 +76,12 @@ export const stepUpLimiter = limiter({ windowMs: FIFTEEN_MINUTES, limit: 5, skip
 /** KYC capture by Bank Officers (uploads + submissions): 120 / 15 minutes / IP. */
 export const kycCaptureLimiter = limiter({ windowMs: FIFTEEN_MINUTES, limit: 120 });
 
+/** Collector field submissions (visits, collections, starts, synchronization): 120 / 15 minutes / IP. */
+export const fieldSubmissionLimiter = limiter({ windowMs: FIFTEEN_MINUTES, limit: 120 });
+
+/** Bank Officer visit reviews: 60 / 15 minutes / IP. */
+export const fieldReviewLimiter = limiter({ windowMs: FIFTEEN_MINUTES, limit: 60 });
+
 /** State-changing Administrator actions: 30 / 15 minutes / IP. */
 export const adminActionLimiter = limiter({ windowMs: FIFTEEN_MINUTES, limit: 30 });
 

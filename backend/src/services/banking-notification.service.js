@@ -32,3 +32,15 @@ export async function notifyCustomer(customerRow, { template, data, sms, key }) 
       : "not_sent";
   return { email, sms: smsStatus };
 }
+
+/**
+ * Post-commit notice to a staff member (e.g. a Collector about a field
+ * assignment). Email only, to the user's verified address; staff phone
+ * numbers are not messaged for operational notices.
+ */
+export async function notifyStaff(userId, { template, data, key }) {
+  const [staff] = await db.select({ name: user.name, email: user.email, emailVerified: user.emailVerified, status: user.status }).from(user).where(eq(user.id, userId)).limit(1);
+  if (!staff?.emailVerified || staff.status !== "active") return { email: "no_recipient", sms: "not_sent" };
+  const { status } = await sendTemplatedEmail({ to: staff.email, template, data: { name: staff.name, ...data }, idempotencyKey: key });
+  return { email: status, sms: "not_sent" };
+}

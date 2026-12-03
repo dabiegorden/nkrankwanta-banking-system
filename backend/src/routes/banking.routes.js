@@ -29,7 +29,7 @@ import {
 } from "../controllers/customers.controller.js";
 import { getKycDocumentContent, getKycDocuments, postKycDocument } from "../controllers/kyc-documents.controller.js";
 import { protect, requireRecentAuth } from "../middleware/auth.js";
-import { adminActionLimiter, kycCaptureLimiter } from "../middleware/rate-limit.js";
+import { adminActionLimiter, fieldReviewLimiter, fieldSubmissionLimiter, kycCaptureLimiter } from "../middleware/rate-limit.js";
 import { validate } from "../middleware/validate.js";
 import {
   accountListSchema,
@@ -50,6 +50,42 @@ import {
   updateCustomerSchema,
 } from "../services/customer.service.js";
 import { documentIdParams, documentParams, DOCUMENT_TYPES, MAX_DOCUMENT_BYTES } from "../services/kyc-document.service.js";
+import {
+  getAssignmentById,
+  getAssignments,
+  getCollectionAcknowledgment,
+  getCollectionById,
+  getCollections,
+  getCollectorById,
+  getCollectors,
+  getDailySummary,
+  getMyCollections,
+  getOperationsSummary,
+  getVisitById,
+  getVisits,
+  patchAssignment,
+  patchCollectorProfile,
+  postAssignment,
+  postCancel,
+  postCollection,
+  postReassign,
+  postReview,
+  postStart,
+  postVisit,
+} from "../controllers/field-operations.controller.js";
+import { collectionListSchema, collectionSchema, dailySummarySchema } from "../services/collection.service.js";
+import {
+  assignmentListSchema,
+  cancelSchema,
+  collectorListSchema,
+  collectorProfileSchema,
+  createAssignmentSchema,
+  reassignSchema,
+  reviewSchema,
+  updateAssignmentSchema,
+  visitListSchema,
+  visitSchema,
+} from "../services/field-operations.service.js";
 
 /**
  * Phase 9A customer and bank account APIs. Every route requires a full
@@ -105,6 +141,40 @@ router.delete("/accounts/:id", adminAction, idParams, body(deleteAccountSchema),
 router.patch("/accounts/:id/status", adminAction, idParams, body(accountStatusSchema), patchAccountStatus);
 router.get("/accounts/:id/summary", staffRead, idParams, getSummary);
 
+/*
+ * Phase 9B field operations. Administrators manage assignments (recent
+ * sign-in required), Bank Officers review visits, Collectors work only their
+ * own records. Static paths are registered before dynamic ones.
+ */
+const fieldWork = [...protect("collector"), fieldSubmissionLimiter];
+const visitReview = [...protect("bank_officer"), fieldReviewLimiter];
+
+router.get("/operations/summary", officeRead, getOperationsSummary);
+
+router.get("/collectors", officeRead, validate(collectorListSchema), getCollectors);
+router.get("/collectors/:id", officeRead, idParams, getCollectorById);
+router.patch("/collectors/:id/profile", adminAction, idParams, body(collectorProfileSchema), patchCollectorProfile);
+
+router.get("/assignments", staffRead, validate(assignmentListSchema), getAssignments);
+router.post("/assignments", adminAction, body(createAssignmentSchema), postAssignment);
+router.get("/assignments/:id", staffRead, idParams, getAssignmentById);
+router.patch("/assignments/:id", adminAction, idParams, body(updateAssignmentSchema), patchAssignment);
+router.post("/assignments/:id/reassign", adminAction, idParams, body(reassignSchema), postReassign);
+router.post("/assignments/:id/cancel", adminAction, idParams, body(cancelSchema), postCancel);
+router.post("/assignments/:id/start", fieldWork, idParams, postStart);
+router.post("/assignments/:id/review", visitReview, idParams, body(reviewSchema), postReview);
+
+router.get("/visits", staffRead, validate(visitListSchema), getVisits);
+router.post("/visits", fieldWork, body(visitSchema), postVisit);
+router.get("/visits/:id", staffRead, idParams, getVisitById);
+
+router.get("/collections/daily-summary", staffRead, validate(dailySummarySchema), getDailySummary);
+router.get("/collections", staffRead, validate(collectionListSchema), getCollections);
+router.post("/collections", fieldWork, body(collectionSchema), postCollection);
+router.get("/collections/:id", staffRead, idParams, getCollectionById);
+router.get("/collections/:id/acknowledgment", staffRead, idParams, getCollectionAcknowledgment);
+
+router.get("/customer/collections", customerOnly, validate(collectionListSchema.omit({ collectorId: true, customerId: true, assignmentId: true })), getMyCollections);
 router.get("/customer/me", customerOnly, getMyCustomer);
 router.get("/customer/accounts", customerOnly, getMyAccounts);
 router.get("/customer/accounts/:id", customerOnly, idParams, getMyAccount);

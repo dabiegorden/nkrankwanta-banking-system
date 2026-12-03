@@ -26,8 +26,16 @@ const STATE: Record<AcknowledgmentState, LabelTone & { notice: string }> = {
  * A submission acknowledgment: proof that a collection was recorded, never a
  * receipt. Approved receipts are issued only by independent verification.
  */
-export function AcknowledgmentDocument({ details, institution }: { details: AcknowledgmentDetails; institution: string }) {
+export function AcknowledgmentDocument({ details, institution, variant = "demo" }: { details: AcknowledgmentDetails; institution: string; variant?: "demo" | "live" }) {
   const state = STATE[details.state]
+  const live = variant === "live"
+  const banner = !live
+    ? "Not a receipt — academic demonstration record"
+    : details.state === "unsynchronized"
+      ? "UNSYNCHRONIZED — NOT RECEIVED BY THE BANK"
+      : details.state === "pending_verification"
+        ? "PENDING INDEPENDENT VERIFICATION — NOT AN APPROVED FINANCIAL RECEIPT"
+        : "Submission acknowledgment — not a financial receipt"
   const rows: [string, string][] = [
     ["Acknowledgment", details.reference],
     ["Transaction reference", details.transactionId ?? "Issued after synchronization"],
@@ -53,7 +61,7 @@ export function AcknowledgmentDocument({ details, institution }: { details: Ackn
         <StatusBadge status={state} />
       </header>
       <p className="rounded-md border border-dashed border-border px-3 py-2 text-center text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-        Not a receipt — academic demonstration record
+        {banner}
       </p>
       <div className="text-center">
         <p className="text-xs text-muted-foreground">Amount recorded</p>
@@ -70,16 +78,20 @@ export function AcknowledgmentDocument({ details, institution }: { details: Ackn
       <p role="note" className={details.state === "unsynchronized" ? "rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-sm" : "rounded-md border border-info/35 bg-info/10 px-3 py-2 text-sm"}>
         {state.notice}
       </p>
-      <p className="border-t border-border pt-3 text-xs text-muted-foreground">Fictional data generated for an academic prototype. No real money, customer or bank record is represented.</p>
+      <p className="border-t border-border pt-3 text-xs text-muted-foreground">
+        {live
+          ? "Academic prototype record. Only independently verified postings are credited to an account; balances are not shown on acknowledgments."
+          : "Fictional data generated for an academic prototype. No real money, customer or bank record is represented."}
+      </p>
     </article>
   )
 }
 
 /** Print-only copy. While it exists, printing shows only this acknowledgment. */
-export function AcknowledgmentPrintCopy({ details, institution }: { details: AcknowledgmentDetails; institution: string }) {
+export function AcknowledgmentPrintCopy({ details, institution, variant }: { details: AcknowledgmentDetails; institution: string; variant?: "demo" | "live" }) {
   return createPortal(
     <div data-receipt-print="" className="mx-auto hidden max-w-md print:block">
-      <AcknowledgmentDocument details={details} institution={institution} />
+      <AcknowledgmentDocument details={details} institution={institution} variant={variant} />
     </div>,
     document.body
   )

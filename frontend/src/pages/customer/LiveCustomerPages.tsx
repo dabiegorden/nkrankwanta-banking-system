@@ -1,14 +1,20 @@
+import { useState } from "react"
 import { useQuery } from "@tanstack/react-query"
-import { Link2Off, UserRound, WalletCards } from "lucide-react"
+import { Hourglass, Link2Off, ReceiptText, UserRound, WalletCards } from "lucide-react"
 
 import { DetailList } from "@/components/dashboard/DetailList"
+import { LiveListStatus, LivePagination } from "@/components/dashboard/LiveListStatus"
 import { PageHeader } from "@/components/dashboard/PageHeader"
 import { SectionCard } from "@/components/dashboard/SectionCard"
 import { StatusBadge } from "@/components/dashboard/StatusBadge"
+import { DateFilter, SearchFilter, SelectFilter } from "@/components/dashboard/TableFilters"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
 import { Skeleton } from "@/components/ui/skeleton"
-import { formatDate } from "@/lib/format"
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { useLiveList } from "@/hooks/use-live-list"
+import { COLLECTION_METHOD, TRANSACTION_STATUS, TRANSACTION_TYPE, optionsOf } from "@/lib/banking-labels"
+import { formatDate, formatDateTime, formatGhs } from "@/lib/format"
 import { apiErrorOf, unwrap } from "@/lib/query-client"
 import { AccountProfilePage } from "@/src/pages/AccountProfilePage"
 import {
@@ -20,6 +26,7 @@ import {
   type OwnAccount,
   type OwnCustomer,
 } from "@/src/services/customer-accounts.service"
+import { fieldOperationsService } from "@/src/services/field-operations.service"
 import { queryKeys } from "@/src/services/query-keys"
 
 type State = { kind: "loading" } | { kind: "error"; message: string } | { kind: "unlinked" } | { kind: "ready"; customer: OwnCustomer; accounts: OwnAccount[] }
@@ -108,6 +115,7 @@ function Overview({ title, description, showRecord }: { title: string; descripti
           <SectionCard title="My accounts" icon={WalletCards}>
             <AccountsList accounts={state.accounts} />
           </SectionCard>
+          {showRecord && <RecentCollections />}
         </>
       )}
     </>
@@ -148,3 +156,110 @@ export function LiveCustomerProfilePage() {
     </>
   )
 }
+
+/** The five latest collections recorded for this customer by bank Collectors. */
+function RecentCollections() {
+  const recent = useQuery({ queryKey: queryKeys.field.mine({ page: 1, pageSize: 5 }), queryFn: () => unwrap(fieldOperationsService.myCollections({ page: 1, pageSize: 5 })) })
+  return (
+    <SectionCard title="Recent collections" description="Pending collections are not yet credited; they are verified independently by the bank." icon={Hourglass}>
+      {recent.data?.collections.length ? (
+        <ul className="flex flex-col gap-2">
+          {recent.data.collections.map((c) => (
+            <li key={c.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-elevated px-3 py-2 text-sm">
+              <span>
+                <span className="font-mono text-xs">{c.reference}</span> · {c.accountNumberMasked}
+                <span className="block text-xs text-muted-foreground">Collected {formatDateTime(Date.parse(c.collectedAt))}</span>
+              </span>
+              <span className="flex items-center gap-2">
+                <span className="font-semibold tabular-nums">{formatGhs(c.amountPesewas)}</span>
+                <StatusBadge status={TRANSACTION_STATUS[c.status]} />
+              </span>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="text-sm text-muted-foreground">{recent.isLoading ? "Loading…" : recent.isError ? apiErrorOf(recent.error).message : "No collections have been recorded for you yet."}</p>
+      )}
+    </SectionCard>
+  )
+}
+
+/**
+ * The customer's own collections, newest first, from the authenticated
+ * self-service endpoint. Pending items are clearly not approved; there are
+ * no balances, statements or receipts until the ledger is connected.
+ */
+export function LiveCustomerCollectionsPage({ title = "My Collections" }: { title?: string }) {
+  const [status, setStatus] = useState("")
+  const [from, setFrom] = useState("")
+  const [to, setTo] = useState("")
+  const list = useLiveList(
+    ({ page, search }) => queryKeys.field.mine({ page, search, status, from, to }),
+    ({ page, search }) => fieldOperationsService.myCollections({ page, pageSize: 20, search, status: status || undefined, from: from || undefined, to: to || undefined }),
+    (d) => d.collections,
+    `${status}|${from}|${to}`
+  )
+  const { state } = list
+  const unlinked = state.kind === "error" && /not yet linked/i.test(state.message)
+  return (
+    <>
+      <PageHeader title={title} description="Collections recorded for you by bank Collectors. A pending collection has been received for verification and is not yet credited to your account." />
+      {unlinked ? (
+        <Status state={{ kind: "unlinked" }} />
+      ) : (
+        <section aria-label="My collections" className="flex flex-col gap-4 rounded-xl border border-border bg-card p-4 sm:p-5">
+          <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end">
+            <SearchFilter value={list.search} onChange={list.setSearch} placeholder="Transaction reference" />
+            <SelectFilter label="Status" value={status} onChange={setStatus} options={optionsOf(TRANSACTION_STATUS)} allLabel="All statuses" />
+            <DateFilter label="From" value={from} onChange={setFrom} />
+            <DateFilter label="To" value={to} onChange={setTo} />
+          </div>
+          <LiveListStatus state={state} noun="collections" icon={ReceiptText} emptyDescription="Collections recorded for you will appear here." onRetry={list.reload} />
+          {state.kind === "ready" && state.items.length > 0 && (
+            <>
+              <div className="overflow-x-auto">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Reference</TableHead>
+                      <TableHead className="text-right">Amount</TableHead>
+                      <TableHead className="hidden sm:table-cell">Account</TableHead>
+                      <TableHead className="hidden md:table-cell">Type · method</TableHead>
+                      <TableHead className="hidden md:table-cell">Collected</TableHead>
+                      <TableHead>Status</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {state.items.map((c) => (
+                      <TableRow key={c.id}>
+                        <TableCell className="font-mono text-xs">
+                          {c.reference}
+                          <span className="block font-sans text-muted-foreground">{c.collectorName ? `Collector: ${c.collectorName}` : ""}</span>
+                        </TableCell>
+                        <TableCell className="text-right font-semibold tabular-nums">{formatGhs(c.amountPesewas)}</TableCell>
+                        <TableCell className="hidden sm:table-cell">{c.accountNumberMasked}</TableCell>
+                        <TableCell className="hidden md:table-cell">
+                          {TRANSACTION_TYPE[c.type]} · {COLLECTION_METHOD[c.collectionMethod]}
+                        </TableCell>
+                        <TableCell className="hidden md:table-cell">{formatDateTime(Date.parse(c.collectedAt))}</TableCell>
+                        <TableCell>
+                          <StatusBadge status={TRANSACTION_STATUS[c.status]} />
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
+              <LivePagination total={state.total} page={list.page} pageSize={20} noun="collections" onPage={list.setPage} />
+            </>
+          )}
+          <p role="note" className="text-xs text-muted-foreground">
+            Balances, statements and official receipts appear once the bank's ledger is connected. If a collection here was not made by you, contact the bank and quote its reference.
+          </p>
+        </section>
+      )}
+    </>
+  )
+}
+
+export const LiveCustomerTransactionsPage = () => <LiveCustomerCollectionsPage title="My Transactions" />

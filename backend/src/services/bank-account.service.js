@@ -7,6 +7,7 @@ import { bankAccount, customer, customerKyc } from "../models/banking.schema.js"
 import { listEntityEvents, recordBankingEvent } from "./banking-audit.service.js";
 import { notifyCustomer } from "./banking-notification.service.js";
 import { customerScope } from "./customer.service.js";
+import { fieldRecordCount } from "./field-operations.service.js";
 
 /**
  * Bank (financial) accounts. Distinct from Better Auth's `account` table.
@@ -248,13 +249,16 @@ export const deleteAccountSchema = z.object({ reason: z.string().trim().min(3, "
 /**
  * Permanently deletes an account opened in error. Only accounts that have
  * never had a transaction may be deleted; the audit trail is kept.
- * Phase 9C (ledger) must refuse deletion here when ledger entries exist.
+ * Accounts with any transaction (Phase 9B onwards) or field visit are refused.
  */
 export async function deleteAccount(id, { reason }, context) {
   await findScoped(id, context.actor);
   await db.transaction(async (tx) => {
     const [current] = await tx.select().from(bankAccount).where(eq(bankAccount.id, id)).for("update").limit(1);
     if (!current) throw notFound();
+    const { transactions, assignments } = await fieldRecordCount(tx, { accountId: id });
+    if (transactions > 0) throw conflict("ACCOUNT_HAS_TRANSACTIONS", "This account has transactions, so it cannot be deleted. Close it instead.");
+    if (assignments > 0) throw conflict("ACCOUNT_HAS_FIELD_RECORDS", "Field visits reference this account, so it cannot be deleted. Close it instead.");
     await tx.delete(bankAccount).where(eq(bankAccount.id, id));
     await recordBankingEvent(tx, {
       ...ctxOf(context),

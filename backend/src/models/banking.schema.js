@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { boolean, check, date, index, integer, jsonb, pgSequence, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { bigint, boolean, check, date, index, integer, jsonb, pgSequence, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { user } from "./auth.schema.js";
 
 /**
@@ -185,5 +185,206 @@ export const bankingAuditEvent = pgTable(
     index("banking_audit_entity_idx").on(t.entityType, t.entityId, t.createdAt),
     index("banking_audit_actor_idx").on(t.actorId),
     index("banking_audit_created_idx").on(t.createdAt),
+  ],
+);
+
+/* ------------------------------------------------------ field operations -- */
+/*
+ * Phase 9B: collector operational profiles, field assignments, field visits
+ * and the canonical transaction table. Values mirror src/libs/banking-rules.js.
+ * Collector identity and sign-in eligibility stay with the Better Auth `user`
+ * row (role + status); the profile holds operational information only.
+ */
+
+export const collectorReferenceSeq = pgSequence("collector_reference_seq", { startWith: 1 });
+export const assignmentReferenceSeq = pgSequence("field_assignment_reference_seq", { startWith: 1 });
+export const visitReferenceSeq = pgSequence("field_visit_reference_seq", { startWith: 1 });
+export const transactionReferenceSeq = pgSequence("bank_transaction_reference_seq", { startWith: 1 });
+
+export const collectorProfile = pgTable(
+  "collector_profile",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    reference: text("reference")
+      .notNull()
+      .default(sql`('COL-' || lpad(nextval('collector_reference_seq')::text, 4, '0'))`),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "restrict" }),
+    operatingArea: text("operating_area"),
+    /** Operational notes for supervisors (no personal data). */
+    notes: text("notes"),
+    updatedBy: text("updated_by").references(() => user.id, { onDelete: "restrict" }),
+    ...timestamps,
+  },
+  (t) => [uniqueIndex("collector_profile_reference_uq").on(t.reference), uniqueIndex("collector_profile_user_uq").on(t.userId)],
+);
+
+export const fieldAssignment = pgTable(
+  "field_assignment",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    reference: text("reference")
+      .notNull()
+      .default(sql`('ASG-' || lpad(nextval('field_assignment_reference_seq')::text, 6, '0'))`),
+    collectorId: text("collector_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "restrict" }),
+    customerId: uuid("customer_id")
+      .notNull()
+      .references(() => customer.id, { onDelete: "restrict" }),
+    accountId: uuid("account_id").references(() => bankAccount.id, { onDelete: "restrict" }),
+    purpose: text("purpose").notNull(),
+    expectedAmountPesewas: bigint("expected_amount_pesewas", { mode: "number" }),
+    /** Business date (Africa/Accra) the visit is planned for. */
+    scheduledFor: date("scheduled_for").notNull(),
+    priority: text("priority").notNull().default("normal"),
+    instructions: text("instructions").notNull().default(""),
+    status: text("status").notNull().default("assigned"),
+    assignedBy: text("assigned_by")
+      .notNull()
+      .references(() => user.id, { onDelete: "restrict" }),
+    startedAt: timestamp("started_at", { withTimezone: true }),
+    submittedAt: timestamp("submitted_at", { withTimezone: true }),
+    reviewedBy: text("reviewed_by").references(() => user.id, { onDelete: "restrict" }),
+    reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+    reviewDecision: text("review_decision"),
+    reviewNotes: text("review_notes"),
+    cancelledBy: text("cancelled_by").references(() => user.id, { onDelete: "restrict" }),
+    cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
+    cancellationReason: text("cancellation_reason"),
+    requestKey: text("request_key"),
+    ...timestamps,
+  },
+  (t) => [
+    uniqueIndex("field_assignment_reference_uq").on(t.reference),
+    uniqueIndex("field_assignment_request_key_uq").on(t.requestKey),
+    index("field_assignment_collector_status_idx").on(t.collectorId, t.status),
+    index("field_assignment_customer_idx").on(t.customerId),
+    index("field_assignment_scheduled_idx").on(t.scheduledFor),
+    index("field_assignment_status_idx").on(t.status),
+    check("field_assignment_purpose_check", sql`${t.purpose} in ('deposit_collection', 'loan_repayment', 'kyc_follow_up', 'account_follow_up')`),
+    check("field_assignment_priority_check", sql`${t.priority} in ('low', 'normal', 'high', 'urgent')`),
+    check("field_assignment_status_check", sql`${t.status} in ('assigned', 'in_progress', 'submitted', 'completed', 'cancelled')`),
+    check("field_assignment_amount_check", sql`${t.expectedAmountPesewas} is null or (${t.expectedAmountPesewas} > 0 and ${t.expectedAmountPesewas} <= 10000000)`),
+    check("field_assignment_review_check", sql`${t.reviewDecision} is null or ${t.reviewDecision} in ('completed', 'returned')`),
+    check("field_assignment_cancel_check", sql`(${t.status} = 'cancelled') = (${t.cancelledAt} is not null and ${t.cancellationReason} is not null)`),
+  ],
+);
+
+export const fieldVisit = pgTable(
+  "field_visit",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    reference: text("reference")
+      .notNull()
+      .default(sql`('VIS-' || lpad(nextval('field_visit_reference_seq')::text, 6, '0'))`),
+    assignmentId: uuid("assignment_id").references(() => fieldAssignment.id, { onDelete: "restrict" }),
+    collectorId: text("collector_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "restrict" }),
+    customerId: uuid("customer_id")
+      .notNull()
+      .references(() => customer.id, { onDelete: "restrict" }),
+    purpose: text("purpose").notNull(),
+    outcome: text("outcome").notNull(),
+    /** User-reported time of the visit; may be earlier than recording (offline). */
+    visitedAt: timestamp("visited_at", { withTimezone: true }).notNull(),
+    /** Server time the visit reached the bank. */
+    recordedAt: timestamp("recorded_at", { withTimezone: true }).notNull().defaultNow(),
+    notes: text("notes").notNull().default(""),
+    followUpOn: date("follow_up_on"),
+    /** Optional, self-described by the collector. Never GPS tracking. */
+    locationDescription: text("location_description"),
+    reviewedBy: text("reviewed_by").references(() => user.id, { onDelete: "restrict" }),
+    reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+    reviewDecision: text("review_decision"),
+    reviewNotes: text("review_notes"),
+    /** Device idempotency key for standalone visits (collections carry their own). */
+    clientSubmissionId: text("client_submission_id"),
+    requestFingerprint: text("request_fingerprint"),
+  },
+  (t) => [
+    uniqueIndex("field_visit_reference_uq").on(t.reference),
+    uniqueIndex("field_visit_submission_uq").on(t.collectorId, t.clientSubmissionId),
+    index("field_visit_assignment_idx").on(t.assignmentId),
+    index("field_visit_collector_idx").on(t.collectorId, t.recordedAt),
+    index("field_visit_customer_idx").on(t.customerId),
+    check("field_visit_purpose_check", sql`${t.purpose} in ('deposit_collection', 'loan_repayment', 'kyc_follow_up', 'account_follow_up')`),
+    check(
+      "field_visit_outcome_check",
+      sql`${t.outcome} in ('customer_visited', 'collection_received', 'customer_unavailable', 'follow_up_required', 'no_collection', 'unable_to_complete')`,
+    ),
+    check("field_visit_review_check", sql`${t.reviewDecision} is null or ${t.reviewDecision} in ('completed', 'returned')`),
+  ],
+);
+
+/**
+ * Canonical financial transaction. Every collector collection is one row here,
+ * created as pending verification. Approval (Phase 9C) updates this same row;
+ * no copy or replacement reference is ever made. There is no balance column
+ * anywhere: balances are derived from approved postings only.
+ */
+export const bankTransaction = pgTable(
+  "bank_transaction",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    reference: text("reference")
+      .notNull()
+      .default(sql`('TXN-' || lpad(nextval('bank_transaction_reference_seq')::text, 8, '0'))`),
+    customerId: uuid("customer_id")
+      .notNull()
+      .references(() => customer.id, { onDelete: "restrict" }),
+    accountId: uuid("account_id")
+      .notNull()
+      .references(() => bankAccount.id, { onDelete: "restrict" }),
+    type: text("type").notNull(),
+    direction: text("direction").notNull(),
+    amountPesewas: bigint("amount_pesewas", { mode: "number" }).notNull(),
+    currency: text("currency").notNull().default("GHS"),
+    channel: text("channel").notNull(),
+    collectionMethod: text("collection_method"),
+    /** User-reported time the money was collected in the field. */
+    collectedAt: timestamp("collected_at", { withTimezone: true }),
+    /** Server time the submission reached the bank. */
+    submittedAt: timestamp("submitted_at", { withTimezone: true }).notNull().defaultNow(),
+    status: text("status").notNull().default("pending_verification"),
+    /** The authenticated maker. */
+    initiatedBy: text("initiated_by")
+      .notNull()
+      .references(() => user.id, { onDelete: "restrict" }),
+    collectorId: text("collector_id").references(() => user.id, { onDelete: "restrict" }),
+    assignmentId: uuid("assignment_id").references(() => fieldAssignment.id, { onDelete: "restrict" }),
+    visitId: uuid("visit_id").references(() => fieldVisit.id, { onDelete: "restrict" }),
+    notes: text("notes").notNull().default(""),
+    clientSubmissionId: text("client_submission_id"),
+    requestFingerprint: text("request_fingerprint"),
+    /** Independent checker (Phase 9C); never the maker. */
+    reviewedBy: text("reviewed_by").references(() => user.id, { onDelete: "restrict" }),
+    reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+    reviewReason: text("review_reason"),
+    ...timestamps,
+  },
+  (t) => [
+    uniqueIndex("bank_transaction_reference_uq").on(t.reference),
+    uniqueIndex("bank_transaction_submission_uq").on(t.initiatedBy, t.clientSubmissionId),
+    index("bank_transaction_account_idx").on(t.accountId),
+    index("bank_transaction_customer_idx").on(t.customerId, t.submittedAt),
+    index("bank_transaction_collector_idx").on(t.collectorId, t.submittedAt),
+    index("bank_transaction_assignment_idx").on(t.assignmentId),
+    index("bank_transaction_status_idx").on(t.status),
+    index("bank_transaction_submitted_idx").on(t.submittedAt),
+    check(
+      "bank_transaction_type_check",
+      sql`${t.type} in ('field_collection', 'deposit', 'withdrawal', 'loan_repayment', 'loan_disbursement', 'adjustment', 'reversal')`,
+    ),
+    check("bank_transaction_direction_check", sql`${t.direction} in ('credit', 'debit')`),
+    check("bank_transaction_amount_check", sql`${t.amountPesewas} > 0`),
+    check("bank_transaction_currency_check", sql`${t.currency} = 'GHS'`),
+    check("bank_transaction_channel_check", sql`${t.channel} in ('field', 'branch', 'system')`),
+    check("bank_transaction_method_check", sql`${t.collectionMethod} is null or ${t.collectionMethod} in ('cash', 'mobile_money')`),
+    check("bank_transaction_status_check", sql`${t.status} in ('pending_verification', 'approved', 'rejected', 'reversed')`),
+    check("bank_transaction_maker_checker", sql`${t.reviewedBy} is null or ${t.reviewedBy} <> ${t.initiatedBy}`),
+    check("bank_transaction_field_check", sql`${t.channel} <> 'field' or (${t.collectorId} is not null and ${t.clientSubmissionId} is not null and ${t.collectionMethod} is not null and ${t.collectedAt} is not null)`),
   ],
 );

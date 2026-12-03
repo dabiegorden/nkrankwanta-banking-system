@@ -56,5 +56,5 @@ export function useLiveList<R extends PageResult, T>(
       ? { kind: "error", message: apiErrorOf(result.error).message }
       : { kind: "loading" }
 
-  return { state, search, setSearch, page, setPage, reload: () => void result.refetch(), isFetching: result.isFetching }
+  return { state, data: result.data, search, setSearch, page, setPage, reload: () => void result.refetch(), isFetching: result.isFetching }
 }
