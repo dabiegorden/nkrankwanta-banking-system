@@ -86,7 +86,10 @@ function AccountsList({ accounts }: { accounts: OwnAccount[] }) {
           <span className="text-xs text-muted-foreground">
             {ACCOUNT_TYPE_LABELS[a.type]} · {a.currency} · opened {formatDate(Date.parse(a.openedOn))}
           </span>
-          <span className="text-xs text-muted-foreground">Balance: not connected yet. Transactions appear once the ledger is connected.</span>
+          <span className="font-heading text-xl font-bold tabular-nums">{formatGhs(a.balancePesewas)}</span>
+          <span className="text-xs text-muted-foreground">
+            Ledger balance (approved postings){a.pendingPesewas ? ` · ${formatGhs(a.pendingPesewas)} pending verification, not yet credited` : ""}
+          </span>
         </li>
       ))}
     </ul>
@@ -127,7 +130,7 @@ export function LiveCustomerDashboardPage() {
 }
 
 export function LiveMyAccountsPage() {
-  return <Overview title="My Accounts" description="Accounts held in your name. Balances appear once transaction records are connected." showRecord={false} />
+  return <Overview title="My Accounts" description="Accounts held in your name. Balances include independently approved transactions only." showRecord={false} />
 }
 
 /** Profile: the existing security settings, followed by the linked bank record (read-only). */
@@ -186,8 +189,8 @@ function RecentCollections() {
 
 /**
  * The customer's own collections, newest first, from the authenticated
- * self-service endpoint. Pending items are clearly not approved; there are
- * no balances, statements or receipts until the ledger is connected.
+ * self-service endpoint. Pending items are clearly not approved; receipts
+ * and statements are on their own pages.
  */
 export function LiveCustomerCollectionsPage({ title = "My Collections" }: { title?: string }) {
   const [status, setStatus] = useState("")
@@ -254,7 +257,7 @@ export function LiveCustomerCollectionsPage({ title = "My Collections" }: { titl
             </>
           )}
           <p role="note" className="text-xs text-muted-foreground">
-            Balances, statements and official receipts appear once the bank's ledger is connected. If a collection here was not made by you, contact the bank and quote its reference.
+            Approved collections are credited to your balance and have a receipt on the Receipts page. If a collection here was not made by you, contact the bank and quote its reference.
           </p>
         </section>
       )}
@@ -262,4 +265,3 @@ export function LiveCustomerCollectionsPage({ title = "My Collections" }: { titl
   )
 }
 
-export const LiveCustomerTransactionsPage = () => <LiveCustomerCollectionsPage title="My Transactions" />

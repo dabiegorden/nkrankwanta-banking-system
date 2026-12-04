@@ -33,6 +33,27 @@ export const queryKeys = {
     daily: (params: Record<string, unknown>) => ["field", "daily", params] as const,
     mine: (params: Record<string, unknown>) => ["field", "mine", params] as const,
   },
+  /** Verification, ledger and receipts (Phase 9C). Decisions also refresh field work and accounts. */
+  transactions: {
+    all: ["transactions"] as const,
+    list: (params: Record<string, unknown>) => ["transactions", "list", params] as const,
+    detail: (id: string) => ["transactions", "detail", id] as const,
+    receipts: (params: Record<string, unknown>) => ["transactions", "receipts", params] as const,
+    receipt: (id: string) => ["transactions", "receipt", id] as const,
+    statement: (accountId: string, from: string, to: string) => ["transactions", "statement", accountId, from, to] as const,
+    mine: (params: Record<string, unknown>) => ["transactions", "mine", params] as const,
+    verify: (reference: string) => ["transactions", "verify", reference] as const,
+  },
+  /** Loans (Phase 9D). Disbursement and repayment decisions also refresh transactions and accounts. */
+  loans: {
+    all: ["loans"] as const,
+    list: (params: Record<string, unknown>) => ["loans", "list", params] as const,
+    detail: (id: string) => ["loans", "detail", id] as const,
+    summary: ["loans", "summary"] as const,
+    repayable: (customerId: string) => ["loans", "repayable", customerId] as const,
+    mine: (params: Record<string, unknown>) => ["loans", "mine", params] as const,
+    mineDetail: (id: string) => ["loans", "mine-detail", id] as const,
+  },
   self: {
     customer: ["self", "customer"] as const,
     accounts: ["self", "accounts"] as const,

@@ -64,6 +64,27 @@
       "when": 1796253455890,
       "tag": "0008_field_record_guards_split",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1796311915878,
+      "tag": "0009_financial_ledger",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796314306947,
+      "tag": "0010_ledger_balance_trigger_split",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796375451835,
+      "tag": "0011_loan_management",
+      "breakpoints": true
     }
   ]
 }

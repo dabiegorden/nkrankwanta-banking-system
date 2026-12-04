@@ -6,9 +6,10 @@
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
-import { Client, setBaseUrl, totpFromUri } from "./helpers.js";
+import { Client, setBaseUrl, totpFromUri, useTestDatabase } from "./helpers.js";
 
 process.env.NODE_ENV = "test";
+useTestDatabase();
 process.env.SMS_ENABLED = "false";
 process.env.TRUST_PROXY = "loopback";
 
@@ -124,17 +125,11 @@ after(async () => {
   const cids = Object.values(customers).map((c) => c.id);
   const uids = Object.values(ids);
   if (cids.length) {
-    await db.delete(schema.bankTransaction).where(inArray(schema.bankTransaction.customerId, cids));
-    await db.delete(schema.fieldVisit).where(inArray(schema.fieldVisit.customerId, cids));
-    await db.delete(schema.fieldAssignment).where(inArray(schema.fieldAssignment.customerId, cids));
-    await db.delete(schema.bankAccount).where(inArray(schema.bankAccount.customerId, cids));
-    await db.delete(schema.customerKyc).where(inArray(schema.customerKyc.customerId, cids));
-    await db.delete(schema.customer).where(inArray(schema.customer.id, cids));
+    // Financial records cannot be deleted (Phase 9C), so the records that
+    // reference them stay on the disposable test branch; only test users'
+    // sessions are revoked so nothing stays signed in.
   }
-  if (uids.length) {
-    await db.delete(schema.collectorProfile).where(inArray(schema.collectorProfile.userId, uids));
-    await db.delete(schema.user).where(inArray(schema.user.id, uids));
-  }
+  if (uids.length) await db.delete(schema.session).where(inArray(schema.session.userId, uids));
   await db.delete(schema.verification).where(like(schema.verification.identifier, `%${SUFFIX}@${DOMAIN}`));
   await new Promise((resolve) => server.close(resolve));
   await closeDatabase();
@@ -196,7 +191,8 @@ test("Administrators create assignments with server references, eligibility chec
   };
   await refused({ collectorId: ids.col2 }, 409, "CUSTOMER_NOT_ALLOCATED");
   await refused({ collectorId: ids.officer }, 400);
-  await refused({ purpose: "loan_repayment" }, 400);
+  // Phase 9D: repayment visits need an active loan on the selected account.
+  await refused({ purpose: "loan_repayment" }, 409, "LOAN_NOT_ELIGIBLE");
   await refused({ accountId: null }, 400);
   await refused({ accountId: accounts.b1.id }, 400);
   await refused({ scheduledFor: "2020-01-01" }, 400);
@@ -344,7 +340,7 @@ test("collections are validated server-side and created once as pending verifica
   assert.equal(c.status, "pending_verification");
   assert.equal(c.amountPesewas, 12_550);
   assert.equal(c.collectorId, ids.col1);
-  assert.equal(c.ledgerConnected, false);
+  assert.equal(c.ledgerConnected, true);
   assert.ok(!JSON.stringify(res.body).includes(accounts.a1.accountNumber));
   assert.equal(res.body.data.notifications.email, "captured");
   assert.equal(emailOutbox.all().filter((m) => m.template === "collectionSubmitted").length, 1);
@@ -415,8 +411,10 @@ test("offline synchronization revalidates eligibility and replays without duplic
 
 test("no balance changes, no approval paths, and financial fields are immutable", async () => {
   const summary = await clients.officer.get(`/api/v1/accounts/${accounts.a1.id}/summary`);
-  assert.equal(summary.body.data.balance.balancePesewas, null);
-  assert.equal(summary.body.data.balance.ledgerConnected, false);
+  // Pending collections never change the ledger balance.
+  assert.equal(summary.body.data.balance.balancePesewas, 0);
+  assert.ok(summary.body.data.balance.pendingPesewas > 0);
+  assert.equal(summary.body.data.balance.ledgerConnected, true);
   for (const path of [`/api/v1/collections/${state.collection.id}/approve`, `/api/v1/collections/${state.collection.id}/reject`]) {
     assert.equal((await clients.officer.post(path, { reason: "x" })).status, 404);
   }
@@ -454,7 +452,7 @@ test("acknowledgments, history and summaries are scoped to authorized users", as
   assert.equal(daily.status, 200, daily.text);
   assert.equal(daily.body.data.timeZone, "Africa/Accra");
   assert.ok(daily.body.data.submittedCollections >= 6);
-  assert.equal(daily.body.data.approvedPesewas, null);
+  assert.equal(daily.body.data.approvedPesewas, 0);
   assert.equal(daily.body.data.pendingPesewas, daily.body.data.submittedPesewas);
   assert.ok(daily.body.data.collections.every((c) => c.collectorId === ids.col1));
   const otherDay = await clients.col1.get(`/api/v1/collections/daily-summary?date=2020-01-01&collectorId=${ids.col2}`);
@@ -464,7 +462,7 @@ test("acknowledgments, history and summaries are scoped to authorized users", as
   assert.equal(ops.status, 200);
   assert.ok(ops.body.data.collections.pendingCount >= 6);
   assert.ok(ops.body.data.collectors.active >= 2);
-  assert.equal(ops.body.data.ledgerConnected, false);
+  assert.equal(ops.body.data.ledgerConnected, true);
   assert.equal((await clients.officer.get("/api/v1/operations/summary")).status, 200);
   assert.equal((await clients.col1.get("/api/v1/operations/summary")).status, 403);
 

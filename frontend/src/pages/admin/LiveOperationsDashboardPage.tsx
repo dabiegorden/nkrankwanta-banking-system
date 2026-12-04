@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query"
 import { Link } from "react-router"
-import { BookUser, CalendarClock, ClipboardCheck, HandCoins, Hourglass, Landmark, MapPinned, RotateCw, TriangleAlert, UserCheck, WalletCards } from "lucide-react"
+import { AlertTriangle, Banknote, BadgeCheck, BookUser, CalendarClock, ClipboardCheck, HandCoins, Hourglass, Landmark, MapPinned, RotateCw, TriangleAlert, Undo2, UserCheck, UserRoundX, WalletCards } from "lucide-react"
 
 import { PageHeader } from "@/components/dashboard/PageHeader"
 import { SectionCard } from "@/components/dashboard/SectionCard"
@@ -18,8 +18,8 @@ import { useAuthStore } from "@/src/stores/authStore"
 
 /**
  * Operational dashboard from one protected aggregate endpoint (no table
- * downloads). Submitted amounts are not approved money; loans, balances and
- * ledger figures stay unavailable until their modules are connected.
+ * downloads). Submitted amounts are not approved money; approved figures and
+ * deposits come from the ledger. Loan figures count approved postings only.
  */
 export function LiveOperationsDashboardPage() {
   const user = useAuthStore((s) => s.user)
@@ -76,9 +76,21 @@ export function LiveOperationsDashboardPage() {
             <StatCard icon={Hourglass} accent="info" label="Pending collections" value={s.collections.pendingCount} hint={`${formatGhs(s.collections.pendingPesewas)} awaiting verification`} />
             <StatCard icon={HandCoins} label="Submitted collections" value={formatGhs(s.collections.submittedPesewas)} hint={`${s.collections.submittedTodayCount} today · ${formatGhs(s.collections.submittedTodayPesewas)}`} />
           </StatGrid>
+          <StatGrid>
+            <StatCard icon={BadgeCheck} accent="success" label="Approved collections" value={formatGhs(s.financial.approvedPesewas)} hint={`${s.financial.approvedCount} approved · ${s.financial.receiptsCount} receipts issued`} />
+            <StatCard icon={Landmark} accent="violet" label="Customer deposits (ledger)" value={formatGhs(s.financial.customerDepositsPesewas)} hint="Approved postings net of reversals" />
+            <StatCard icon={UserRoundX} accent="warning" label="Unassigned reviews" value={s.financial.unassignedReviews} hint={`${s.financial.pendingReversals} reversal${s.financial.pendingReversals === 1 ? "" : "s"} pending`} />
+            <StatCard icon={Undo2} label="Rejected / reversed" value={`${s.financial.rejectedCount} / ${s.financial.reversedCount}`} />
+          </StatGrid>
+          <StatGrid>
+            <StatCard icon={HandCoins} label="Loan applications" value={s.loans.applications} hint={`${s.loans.pendingReview} pending review · ${s.loans.drafts} drafts`} />
+            <StatCard icon={Banknote} accent="info" label="Awaiting disbursement" value={s.loans.approvedAwaitingRequest + s.loans.pendingDisbursement} hint={`${s.loans.pendingDisbursement} in verification · ${formatGhs(s.loans.disbursedPrincipalPesewas)} disbursed`} />
+            <StatCard icon={WalletCards} accent="violet" label="Loans outstanding" value={formatGhs(s.loans.outstandingPesewas)} hint={`${s.loans.active} active · ${formatGhs(s.loans.outstandingPrincipalPesewas)} principal`} />
+            <StatCard icon={AlertTriangle} accent="warning" label="Loan arrears" value={formatGhs(s.loans.arrearsPesewas)} hint={`${s.loans.overdueLoans} loans · ${s.loans.pendingRepayments} repayments awaiting verification`} />
+          </StatGrid>
           <p role="note" className="flex items-start gap-2 rounded-md border border-border bg-elevated px-3 py-2 text-sm text-subtle-foreground">
             <Landmark aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
-            {s.message} Loan figures appear when the loan module is connected.
+            {s.message}
           </p>
         </>
       )}

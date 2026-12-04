@@ -8,11 +8,13 @@ import { listEntityEvents, recordBankingEvent } from "./banking-audit.service.js
 import { notifyCustomer } from "./banking-notification.service.js";
 import { customerScope } from "./customer.service.js";
 import { fieldRecordCount } from "./field-operations.service.js";
+import { balanceOf, pendingOf } from "./ledger.service.js";
 
 /**
  * Bank (financial) accounts. Distinct from Better Auth's `account` table.
- * There is no balance column: the ledger arrives in Phase 9C, so every
- * account reports a zero opening balance and `ledgerConnected: false`.
+ * There is no balance column: balances are aggregated from approved ledger
+ * postings (Phase 9C). Pending collections are reported separately and never
+ * change the balance.
  * Ownership, number and currency are immutable (also enforced by a trigger).
  */
 
@@ -22,8 +24,9 @@ const escapeLike = (value) => value.replace(/[\\%_]/g, (ch) => `\\${ch}`);
 const TYPE_LABELS = { savings: "Savings", current: "Current", susu: "Susu / Collection" };
 const STATUS_LABELS = { active: "Active", dormant: "Dormant", suspended: "Suspended", closed: "Closed" };
 
-/** Truthful balance information until the ledger exists. Amounts are integer pesewas. */
-const LEDGER = Object.freeze({ openingBalancePesewas: 0, ledgerConnected: false, balancePesewas: null });
+/** Balances come from the ledger. Amounts are integer pesewas. */
+const LEDGER = Object.freeze({ openingBalancePesewas: 0, ledgerConnected: true });
+const balanceColumns = { balancePesewas: balanceOf(), pendingPesewas: pendingOf() };
 
 export const createAccountSchema = z
   .object({
@@ -67,6 +70,7 @@ const staffColumns = {
   createdByName: sql`(select name from "user" where "user".id = ${bankAccount.createdBy})`.mapWith(String),
   createdAt: bankAccount.createdAt,
   updatedAt: bankAccount.updatedAt,
+  ...balanceColumns,
 };
 
 /** Collectors: identifiers needed for field work only; no balances or staff data. */
@@ -141,13 +145,13 @@ export async function getAccount(id, actor) {
   return { account, ...(events ? { events } : {}) };
 }
 
-/** Summary without transaction-derived figures: those are not connected until the ledger exists. */
+/** Ledger-derived summary (Collectors receive no balances). */
 export async function getAccountSummary(id, actor) {
   const account = await findScoped(id, actor);
   return {
     account,
-    ...(isCollector(actor) ? {} : { balance: LEDGER }),
-    transactions: { connected: false, message: "Transaction history is not connected yet; no figures are shown." },
+    ...(isCollector(actor) ? {} : { balance: { ...LEDGER, balancePesewas: account.balancePesewas, pendingPesewas: account.pendingPesewas } }),
+    transactions: { connected: true },
   };
 }
 
@@ -281,6 +285,7 @@ const customerColumns = {
   currency: bankAccount.currency,
   status: bankAccount.status,
   openedOn: bankAccount.openedOn,
+  ...balanceColumns,
 };
 
 /** Accounts owned by the signed-in Customer's linked record (never a client-supplied id). */
@@ -293,5 +298,5 @@ export async function getOwnAccount(customerId, id) {
   if (!z.uuid().safeParse(id).success) throw notFound();
   const [row] = await db.select(customerColumns).from(bankAccount).where(and(eq(bankAccount.id, id), eq(bankAccount.customerId, customerId))).limit(1);
   if (!row) throw notFound();
-  return { account: { ...row, ...LEDGER }, transactions: { connected: false, message: "Transaction history is not connected yet." } };
+  return { account: { ...row, ...LEDGER }, transactions: { connected: true } };
 }

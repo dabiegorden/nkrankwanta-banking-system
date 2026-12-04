@@ -75,6 +75,57 @@ import {
 } from "../controllers/field-operations.controller.js";
 import { collectionListSchema, collectionSchema, dailySummarySchema } from "../services/collection.service.js";
 import {
+  getAccountStatement,
+  getMyReceipt,
+  getMyReceipts,
+  getMyStatement,
+  getMyTransactions,
+  getMyVerification,
+  getReceiptById,
+  getReceipts,
+  getTransactionById,
+  getTransactions,
+  postApprove,
+  postAssignReviewer,
+  postClaim,
+  postReject,
+  postReversal,
+} from "../controllers/transactions.controller.js";
+import { receiptListSchema, statementSchema } from "../services/ledger.service.js";
+import {
+  getLoanById,
+  getLoanPreview,
+  getLoanRepaymentsById,
+  getLoans,
+  getLoanScheduleById,
+  getLoanSummary,
+  getMyLoan,
+  getMyLoans,
+  getRepayableLoans,
+  patchLoan,
+  postLoan,
+  postLoanApprove,
+  postLoanAssignReviewer,
+  postLoanClaim,
+  postLoanDisbursement,
+  postLoanReject,
+  postLoanReturn,
+  postLoanSubmit,
+} from "../controllers/loans.controller.js";
+import {
+  createLoanSchema,
+  disbursementSchema,
+  loanApproveSchema,
+  loanAssignSchema,
+  loanListSchema,
+  loanRejectSchema,
+  loanReturnSchema,
+  previewSchema,
+  repayableSchema,
+  updateLoanSchema,
+} from "../services/loan.service.js";
+import { approveSchema, assignReviewerSchema, rejectSchema, reversalSchema, transactionListSchema, verifyReferenceSchema } from "../services/transaction.service.js";
+import {
   assignmentListSchema,
   cancelSchema,
   collectorListSchema,
@@ -174,6 +225,57 @@ router.post("/collections", fieldWork, body(collectionSchema), postCollection);
 router.get("/collections/:id", staffRead, idParams, getCollectionById);
 router.get("/collections/:id/acknowledgment", staffRead, idParams, getCollectionAcknowledgment);
 
+/*
+ * Phase 9C independent verification, ledger, receipts and statements.
+ * Only Bank Officers decide (recent sign-in required); Administrators assign
+ * reviewers and request reversals; Customers read their own records only.
+ */
+const reviewAction = [...protect("bank_officer"), requireRecentAuth, fieldReviewLimiter];
+
+router.get("/transactions", staffRead, validate(transactionListSchema), getTransactions);
+router.get("/transactions/:id", staffRead, idParams, getTransactionById);
+router.post("/transactions/:id/claim", visitReview, idParams, postClaim);
+router.post("/transactions/:id/assign-reviewer", adminAction, idParams, body(assignReviewerSchema), postAssignReviewer);
+router.post("/transactions/:id/approve", reviewAction, idParams, body(approveSchema), postApprove);
+router.post("/transactions/:id/reject", reviewAction, idParams, body(rejectSchema), postReject);
+router.post("/transactions/:id/reversal", adminAction, idParams, body(reversalSchema), postReversal);
+router.get("/receipts", staffRead, validate(receiptListSchema), getReceipts);
+router.get("/receipts/:id", staffRead, idParams, getReceiptById);
+router.get("/accounts/:id/statement", officeRead, idParams, validate(statementSchema), getAccountStatement);
+
+/*
+ * Phase 9D loans. Administrators record, submit and assign; an independent
+ * Bank Officer appraises and decides (recent sign-in required). Disbursement
+ * requests (Administrator or Bank Officer, recent sign-in) create a pending
+ * canonical transaction verified through /transactions/:id/approve.
+ */
+const disbursementAction = [...protect("administrator", "bank_officer"), requireRecentAuth, adminActionLimiter];
+
+router.get("/loans", officeRead, validate(loanListSchema), getLoans);
+router.post("/loans", adminAction, body(createLoanSchema), postLoan);
+router.get("/loans/summary", officeRead, getLoanSummary);
+router.get("/loans/preview", officeRead, validate(previewSchema), getLoanPreview);
+router.get("/loans/repayable", protect("collector"), validate(repayableSchema), getRepayableLoans);
+router.get("/loans/:id", officeRead, idParams, getLoanById);
+router.patch("/loans/:id", adminAction, idParams, body(updateLoanSchema), patchLoan);
+router.get("/loans/:id/schedule", officeRead, idParams, getLoanScheduleById);
+router.get("/loans/:id/repayments", officeRead, idParams, getLoanRepaymentsById);
+router.post("/loans/:id/submit", adminAction, idParams, postLoanSubmit);
+router.post("/loans/:id/assign-reviewer", adminAction, idParams, body(loanAssignSchema), postLoanAssignReviewer);
+router.post("/loans/:id/claim", visitReview, idParams, postLoanClaim);
+router.post("/loans/:id/approve", reviewAction, idParams, body(loanApproveSchema), postLoanApprove);
+router.post("/loans/:id/reject", reviewAction, idParams, body(loanRejectSchema), postLoanReject);
+router.post("/loans/:id/return", reviewAction, idParams, body(loanReturnSchema), postLoanReturn);
+router.post("/loans/:id/disbursement", disbursementAction, idParams, body(disbursementSchema), postLoanDisbursement);
+
+router.get("/customer/loans", customerOnly, validate(loanListSchema.omit({ queue: true, customerId: true })), getMyLoans);
+router.get("/customer/loans/:id", customerOnly, idParams, getMyLoan);
+
+router.get("/customer/transactions", customerOnly, validate(transactionListSchema.omit({ queue: true })), getMyTransactions);
+router.get("/customer/verify", customerOnly, validate(verifyReferenceSchema), getMyVerification);
+router.get("/customer/receipts", customerOnly, validate(receiptListSchema), getMyReceipts);
+router.get("/customer/receipts/:id", customerOnly, idParams, getMyReceipt);
+router.get("/customer/accounts/:id/statement", customerOnly, idParams, validate(statementSchema), getMyStatement);
 router.get("/customer/collections", customerOnly, validate(collectionListSchema.omit({ collectorId: true, customerId: true, assignmentId: true })), getMyCollections);
 router.get("/customer/me", customerOnly, getMyCustomer);
 router.get("/customer/accounts", customerOnly, getMyAccounts);

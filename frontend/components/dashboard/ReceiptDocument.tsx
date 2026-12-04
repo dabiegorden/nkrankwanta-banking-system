@@ -31,12 +31,47 @@ export function ReceiptDocument({ data, receipt }: { data: BankingDataset; recei
     ["Verified by", `${userName(data, tx.reviewedBy)}${tx.reviewedAt ? ` · ${formatDateTime(tx.reviewedAt)}` : ""}`],
   ]
   return (
-    <article aria-label={`Receipt ${receipt.id}`} className="flex flex-col gap-4 rounded-xl border border-border bg-surface p-5 print:border-0 print:p-0">
+    <ReceiptView
+      institution={data.settings.institutionDisplayName}
+      reference={receipt.id}
+      amount={tx.amount}
+      reversed={reversed}
+      rows={rows}
+      reversalNote={reversed ? `This transaction was later reversed by ${tx.reversedBy}. The original receipt is kept for the historical record and no longer represents funds held.` : null}
+      footer="Fictional data generated for an academic prototype. No real money, customer or bank record is represented."
+    />
+  )
+}
+
+/**
+ * Presentational receipt shared by demo and live receipts: always labelled
+ * as an academic record, with a reversal notice when the transaction was
+ * later reversed (the original receipt is never altered).
+ */
+export function ReceiptView({
+  institution,
+  reference,
+  amount,
+  reversed,
+  rows,
+  reversalNote,
+  footer,
+}: {
+  institution: string
+  reference: string
+  amount: number
+  reversed: boolean
+  rows: [string, string][]
+  reversalNote: string | null
+  footer: string
+}) {
+  return (
+    <article aria-label={`Receipt ${reference}`} className="flex flex-col gap-4 rounded-xl border border-border bg-surface p-5 print:border-0 print:p-0">
       <header className="flex items-start justify-between gap-3">
         <div className="flex items-center gap-3">
           <BrandMark className="size-10" />
           <div>
-            <p className="font-heading text-base font-bold">{data.settings.institutionDisplayName}</p>
+            <p className="font-heading text-base font-bold">{institution}</p>
             <p className="text-xs text-muted-foreground">Transaction receipt</p>
           </div>
         </div>
@@ -47,7 +82,7 @@ export function ReceiptDocument({ data, receipt }: { data: BankingDataset; recei
       </p>
       <div className="text-center">
         <p className="text-xs text-muted-foreground">Amount received</p>
-        <p className="font-heading text-3xl font-extrabold tabular-nums">{formatGhs(tx.amount)}</p>
+        <p className="font-heading text-3xl font-extrabold tabular-nums">{formatGhs(amount)}</p>
       </div>
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
         {rows.map(([label, value]) => (
@@ -57,12 +92,12 @@ export function ReceiptDocument({ data, receipt }: { data: BankingDataset; recei
           </div>
         ))}
       </dl>
-      {reversed && (
+      {reversalNote && (
         <p role="note" className="rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-sm">
-          This transaction was later reversed by {tx.reversedBy}. The original receipt is kept for the historical record and no longer represents funds held.
+          {reversalNote}
         </p>
       )}
-      <p className="border-t border-border pt-3 text-xs text-muted-foreground">Fictional data generated for an academic prototype. No real money, customer or bank record is represented.</p>
+      <p className="border-t border-border pt-3 text-xs text-muted-foreground">{footer}</p>
     </article>
   )
 }
@@ -72,6 +107,16 @@ export function ReceiptPrintCopy({ data, receipt }: { data: BankingDataset; rece
   return createPortal(
     <div data-receipt-print="" className="mx-auto hidden max-w-md print:block">
       <ReceiptDocument data={data} receipt={receipt} />
+    </div>,
+    document.body
+  )
+}
+
+/** Print-only copy of any receipt view (live receipts). */
+export function ReceiptViewPrintCopy(props: Parameters<typeof ReceiptView>[0]) {
+  return createPortal(
+    <div data-receipt-print="" className="mx-auto hidden max-w-md print:block">
+      <ReceiptView {...props} />
     </div>,
     document.body
   )

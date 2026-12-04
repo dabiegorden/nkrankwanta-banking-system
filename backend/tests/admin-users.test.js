@@ -5,9 +5,10 @@
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { Client, setBaseUrl, totpFromUri, wrongCode } from "./helpers.js";
+import { Client, setBaseUrl, totpFromUri, wrongCode, useTestDatabase } from "./helpers.js";
 
 process.env.NODE_ENV = "test";
+useTestDatabase();
 process.env.SMS_ENABLED = "false";
 // Honour X-Forwarded-For from loopback so tests can simulate distinct client IPs.
 process.env.TRUST_PROXY = "loopback";

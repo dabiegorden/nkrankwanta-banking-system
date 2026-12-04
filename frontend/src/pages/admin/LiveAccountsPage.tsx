@@ -17,7 +17,7 @@ import { toast } from "@/components/ui/toast"
 import { useApiAction } from "@/hooks/use-api-action"
 import { useLiveList } from "@/hooks/use-live-list"
 import { useReauthentication } from "@/hooks/use-reauthentication"
-import { formatDate } from "@/lib/format"
+import { formatDate, formatGhs } from "@/lib/format"
 import { apiErrorOf, unwrap } from "@/lib/query-client"
 import {
   ACCOUNT_STATUS_LABELS,
@@ -42,7 +42,8 @@ const NEXT: Record<LiveAccountStatus, LiveAccountStatus[]> = {
 
 /**
  * Live bank accounts (Administrators manage status; Bank Officers read).
- * Accounts are opened from the customer record. Balances are not connected
+ * Accounts are opened from the customer record. Balances come from approved
+ * ledger postings; pending collections are shown separately and are not
  * until the ledger exists, so none are shown.
  */
 export function LiveAccountsPage() {
@@ -115,7 +116,7 @@ export function LiveAccountsPage() {
     <>
       <PageHeader
         title={isAdmin ? "Account Management" : "Customer Accounts"}
-        description={`Savings, Current and Susu accounts. ${isAdmin ? "Open accounts from a verified, active customer's record. " : ""}Balances and transactions are not connected yet.`}
+        description={`Savings, Current and Susu accounts. ${isAdmin ? "Open accounts from a verified, active customer's record. " : ""}Balances come from approved ledger postings only.`}
       />
       {state.kind === "ready" && (
         <StatGrid>
@@ -166,7 +167,10 @@ export function LiveAccountsPage() {
                       </TableCell>
                       <TableCell className="hidden md:table-cell">{ACCOUNT_TYPE_LABELS[a.type]}</TableCell>
                       <TableCell className="hidden lg:table-cell">{a.openedOn ? formatDate(Date.parse(a.openedOn)) : "—"}</TableCell>
-                      <TableCell className="hidden text-muted-foreground lg:table-cell">Not connected</TableCell>
+                      <TableCell className="hidden tabular-nums lg:table-cell">
+                        {a.balancePesewas === undefined ? "—" : formatGhs(a.balancePesewas)}
+                        {a.pendingPesewas ? <span className="block text-xs text-muted-foreground">{formatGhs(a.pendingPesewas)} pending</span> : null}
+                      </TableCell>
                       <TableCell>
                         <StatusBadge status={ACCOUNT_STATUS_LABELS[a.status]} />
                       </TableCell>

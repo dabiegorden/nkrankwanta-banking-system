@@ -2,8 +2,8 @@ import { useState } from "react"
 import { Link } from "react-router"
 import { CloudOff, Download, FileCheck2, HandCoins, Hourglass, ReceiptText } from "lucide-react"
 
-import { LiveCollectionSheet } from "@/components/dashboard/LiveCollectionSheet"
 import { LiveListStatus, LivePagination } from "@/components/dashboard/LiveListStatus"
+import { LiveTransactionSheet } from "@/components/dashboard/LiveTransactionSheet"
 import { PageHeader } from "@/components/dashboard/PageHeader"
 import { PersonCell } from "@/components/dashboard/PersonCell"
 import { StatCard, StatGrid } from "@/components/dashboard/StatCard"
@@ -23,24 +23,22 @@ import { useAuthStore } from "@/src/stores/authStore"
 import { unsynchronizedLiveCount, useLiveFieldQueueStore } from "@/src/stores/liveFieldQueueStore"
 
 const PAGE_SIZE = 20
-type View = "pending" | "history" | "status" | "acknowledgments"
+type View = "history" | "status"
 
 const COPY: Record<View, { title: string; description: string; csv: string }> = {
-  pending: {
-    title: "Submitted Collections",
-    description: "Collections submitted by Collectors, awaiting independent verification. Read-only: approval, rejection, posting and receipts are connected in the next phase.",
-    csv: "collections",
-  },
   history: { title: "Collection History", description: "Every collection you submitted to the bank. Pending amounts are not credited until independently verified.", csv: "my-collections" },
-  status: { title: "Transaction Status", description: "Verification status of your submissions. Only records received by the bank appear here; device-only records are on the Sync page.", csv: "my-transaction-status" },
-  acknowledgments: { title: "Acknowledgments", description: "Printable submission acknowledgments. They confirm receipt by the bank for verification and are never financial receipts.", csv: "my-acknowledgments" },
+  status: {
+    title: "Transaction Status",
+    description: "Verification outcomes of your submissions, with correction requests and final receipts. Device-only records are on the Sync page; each pending record keeps its submission acknowledgment.",
+    csv: "my-transaction-status",
+  },
 }
 
 function LiveCollectionsList({ view }: { view: View }) {
   const user = useAuthStore((s) => s.user)
   const staff = user?.role === "administrator" || user?.role === "bank_officer"
   const queued = useLiveFieldQueueStore((s) => unsynchronizedLiveCount(s.records, user?.id))
-  const [status, setStatus] = useState(view === "pending" ? "pending_verification" : "")
+  const [status, setStatus] = useState("")
   const [method, setMethod] = useState("")
   const [from, setFrom] = useState("")
   const [to, setTo] = useState("")
@@ -81,7 +79,7 @@ function LiveCollectionsList({ view }: { view: View }) {
       liveCsvName(COPY[view].csv),
       toCsv(["Reference", "Customer reference", "Customer", "Account", "Type", "Method", "Amount submitted (GHS)", "Collected at", "Received by bank", "Status", "Collector", "Assignment"], rows)
     )
-    toast.add({ title: `${rows.length} records exported`, description: "Submitted amounts only; none are approved postings.", type: "success" })
+    toast.add({ title: `${rows.length} records exported`, description: "Amounts as submitted; the status column shows which were approved.", type: "success" })
   }
 
   return (
@@ -91,7 +89,7 @@ function LiveCollectionsList({ view }: { view: View }) {
         description={COPY[view].description}
         actions={
           <>
-            {!staff && view !== "acknowledgments" && (
+            {!staff && (
               <Link to="/collector/collections/new" className={buttonVariants({ size: "lg" })}>
                 <HandCoins aria-hidden="true" /> New collection
               </Link>
@@ -113,11 +111,11 @@ function LiveCollectionsList({ view }: { view: View }) {
         </Alert>
       )}
 
-      {state.kind === "ready" && view !== "acknowledgments" && (
+      {state.kind === "ready" && (
         <StatGrid>
           <StatCard icon={Hourglass} accent="info" label="Pending verification" value={counts.pending_verification ?? 0} />
-          <StatCard icon={HandCoins} label="Submitted (matching filters)" value={formatGhs(list.data?.submittedPesewas ?? 0)} hint="Not approved money" />
-          <StatCard icon={FileCheck2} accent="success" label="Approved" value="Not connected" hint="Verification arrives in the next phase" />
+          <StatCard icon={HandCoins} label="Submitted (matching filters)" value={formatGhs(list.data?.submittedPesewas ?? 0)} hint="Includes pending and rejected amounts" />
+          <StatCard icon={FileCheck2} accent="success" label="Approved" value={counts.approved ?? 0} hint={`${counts.rejected ?? 0} rejected · ${counts.reversed ?? 0} reversed`} />
         </StatGrid>
       )}
 
@@ -177,7 +175,7 @@ function LiveCollectionsList({ view }: { view: View }) {
                       </TableCell>
                       <TableCell className="text-right">
                         <Button size="sm" variant="secondary" onClick={() => setSelected(c.id)} aria-label={`View ${c.reference}`}>
-                          {view === "acknowledgments" ? "Acknowledgment" : "View"}
+                          {c.correctionRequested && !c.correctedByReference ? "Correct" : c.receiptId ? "Receipt" : "View"}
                         </Button>
                       </TableCell>
                     </TableRow>
@@ -190,12 +188,10 @@ function LiveCollectionsList({ view }: { view: View }) {
         )}
       </section>
 
-      <LiveCollectionSheet collectionId={selected} onClose={() => setSelected(null)} />
+      <LiveTransactionSheet transactionId={selected} onClose={() => setSelected(null)} onOpen={setSelected} />
     </>
   )
 }
 
-export const LivePendingCollectionsPage = () => <LiveCollectionsList view="pending" />
 export const LiveCollectionHistoryPage = () => <LiveCollectionsList view="history" />
 export const LiveTransactionStatusPage = () => <LiveCollectionsList view="status" />
-export const LiveAcknowledgmentsPage = () => <LiveCollectionsList view="acknowledgments" />

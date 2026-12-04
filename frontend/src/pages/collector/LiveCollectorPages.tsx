@@ -63,6 +63,7 @@ import {
   type CollectionRecord,
   type LiveCollectionType,
 } from "@/src/services/field-operations.service"
+import { dueDay, loansService, LIVE_LOAN_STATUS } from "@/src/services/loans.service"
 import { queryKeys } from "@/src/services/query-keys"
 import { useAuthStore } from "@/src/stores/authStore"
 import { isNetworkFailure, ownLiveQueue, unsynchronizedLiveCount, useLiveFieldQueueStore, type LiveQueuedRecord, type LiveQueueStatus } from "@/src/stores/liveFieldQueueStore"
@@ -277,10 +278,10 @@ export function LiveFieldVisitsPage() {
 
 type Step = 1 | 2 | 3 | 4
 const STEPS = ["Customer", "Visit & account", "Amount", "Confirm"] as const
-type Draft = { type: LiveCollectionType | ""; accountId: string; assignmentId: string; amount: string; collectedAt: string; method: CollectionMethod; notes: string }
+type Draft = { type: LiveCollectionType | ""; accountId: string; loanId: string; assignmentId: string; amount: string; collectedAt: string; method: CollectionMethod; notes: string }
 type Outcome = { kind: "submitted"; collection: CollectionRecord; duplicate: boolean } | { kind: "queued"; record: LiveQueuedRecord }
 
-const emptyDraft = (): Draft => ({ type: "", accountId: "", assignmentId: "", amount: "", collectedAt: toDateTimeInputValue(Date.now()), method: "cash", notes: "" })
+const emptyDraft = (): Draft => ({ type: "", accountId: "", loanId: "", assignmentId: "", amount: "", collectedAt: toDateTimeInputValue(Date.now()), method: "cash", notes: "" })
 
 function Stepper({ step }: { step: Step }) {
   return (
@@ -323,6 +324,8 @@ export function LiveNewCollectionPage() {
   const { handleError } = useReauthentication()
   const [params] = useSearchParams()
   const preset = params.get("assignment")
+  /** A corrected resubmission of a rejected collection (the server checks the link and the request). */
+  const correcting = params.get("correct")
   const [step, setStep] = useState<Step>(1)
   const [customer, setCustomer] = useState<CustomerRecord | null>(null)
   const [draft, setDraft] = useState<Draft>(emptyDraft)
@@ -344,7 +347,7 @@ export function LiveNewCollectionPage() {
     const a = presetAssignment
     setAppliedPreset(a.id)
     setCustomer({ id: a.customerId, reference: a.customerReference, fullName: a.customerName, phone: "", address: "", area: a.customerArea, status: a.customerStatus as CustomerRecord["status"], accountCount: 0 })
-    setDraft((d) => ({ ...d, assignmentId: a.id, accountId: a.accountId ?? "", type: "field_collection" }))
+    setDraft((d) => ({ ...d, assignmentId: a.id, accountId: a.accountId ?? "", type: a.purpose === "loan_repayment" ? "loan_repayment" : "field_collection" }))
     setStep(2)
   }
 
@@ -359,9 +362,14 @@ export function LiveNewCollectionPage() {
     queryFn: () => unwrap(api.listAssignments({ customerId: customer!.id, status: "open", pageSize: 50 })),
     enabled: Boolean(customer),
   })
+  const repayable = useQuery({ queryKey: queryKeys.loans.repayable(customer?.id ?? ""), queryFn: () => unwrap(loansService.repayable(customer!.id)), enabled: Boolean(customer) && step >= 2 })
   const collectionVisits = (visits.data?.assignments ?? []).filter((a: AssignmentRecord) => isCollectionVisit(a.purpose) && isDue(a) && a.customerAllocated)
   const chosenVisit = collectionVisits.find((a) => a.id === draft.assignmentId)
   const set = (patch: Partial<Draft>) => setDraft((d) => ({ ...d, ...patch }))
+  const isRepayment = draft.type === "loan_repayment"
+  /** A loan visit fixes the account, so only that account's loans can be repaid against it. */
+  const repayableLoans = (repayable.data?.loans ?? []).filter((l) => !chosenVisit?.accountId || l.accountId === chosenVisit.accountId)
+  const chosenLoan = isRepayment ? repayableLoans.find((l) => l.id === draft.loanId) : undefined
 
   function reset() {
     setStep(1)
@@ -378,23 +386,27 @@ export function LiveNewCollectionPage() {
     const amount = parseCedisToPesewas(draft.amount.trim())
     if (!draft.type) next.type = "Choose the collection type."
     if (!draft.accountId) next.accountId = "Select the account."
+    if (isRepayment && !chosenLoan) next.loanId = "Select the loan being repaid."
     if (amount === null) next.amount = "Enter a valid cedi amount greater than 0.00, with up to two decimal places."
     else if (amount > MAX_POSTING) next.amount = `Field collections are limited to ${formatGhs(MAX_POSTING)}.`
+    else if (chosenLoan && amount > chosenLoan.collectablePesewas) next.amount = `At most ${formatGhs(chosenLoan.collectablePesewas)} can be collected on this loan (overpayments are not accepted).`
     const collectedAt = fromDateTimeInputValue(draft.collectedAt)
     if (!Number.isFinite(collectedAt)) next.collectedAt = "Enter the collection time."
-    else if (collectedAt > Date.now() + 5 * 60_000) next.collectedAt = "The collection time cannot be in the future."
+    else if (collectedAt > now + 5 * 60_000) next.collectedAt = "The collection time cannot be in the future."
     setErrors(next)
     if (Object.keys(next).length || !customer || amount === null) return null
     return {
       clientSubmissionId: submissionId,
       customerId: customer.id,
-      accountId: draft.accountId,
+      accountId: chosenLoan ? chosenLoan.accountId : draft.accountId,
       assignmentId: draft.assignmentId || null,
+      ...(chosenLoan ? { loanId: chosenLoan.id } : {}),
       type: draft.type as LiveCollectionType,
       amountPesewas: amount,
       method: draft.method,
       collectedAt: new Date(collectedAt).toISOString(),
       notes: draft.notes.trim(),
+      ...(correcting ? { correctsTransactionId: correcting } : {}),
     }
   }
 
@@ -403,7 +415,7 @@ export function LiveNewCollectionPage() {
     if (!body || !customer || !user) return setStep(3)
     setFormError(null)
     const account = accounts.data?.accounts.find((a) => a.id === body.accountId)
-    const label = `${customer.reference} · ${account ? `•••${account.accountNumber.slice(-4)}` : "account"}`
+    const label = `${customer.reference} · ${chosenLoan ? chosenLoan.reference : account ? `•••${account.accountNumber.slice(-4)}` : "account"}`
     const result = navigator.onLine ? await run(() => api.submitCollection(body)) : null
     if (!result || (!result.ok && isNetworkFailure(result.error))) {
       const record = enqueue({ kind: "collection", ownerId: user.id, label, payload: body })
@@ -415,7 +427,7 @@ export function LiveNewCollectionPage() {
       setFormError(result.error.message)
       if (result.error.fields) {
         setErrors(result.error.fields)
-        setStep(result.error.fields.amountPesewas || result.error.fields.collectedAt || result.error.fields.type ? 3 : 2)
+        setStep(result.error.fields.amountPesewas || result.error.fields.collectedAt || result.error.fields.type || result.error.fields.loanId ? 3 : 2)
       }
       return
     }
@@ -426,6 +438,12 @@ export function LiveNewCollectionPage() {
   return (
     <>
       <PageHeader title="New Collection" description="Record money received from an allocated customer. It is submitted for independent verification and is not credited until approved." />
+      {correcting && (
+        <Alert>
+          <AlertTitle>Corrected submission</AlertTitle>
+          <AlertDescription>This collection corrects a rejected one, as the reviewing Bank Officer requested. It gets its own reference and needs a new independent approval; the rejected original is kept unchanged.</AlertDescription>
+        </Alert>
+      )}
       <OfflineBanner />
       <Stepper step={step} />
       {formError && step < 4 && (
@@ -507,12 +525,27 @@ export function LiveNewCollectionPage() {
                 label="Collection type"
                 required
                 value={draft.type}
-                onChange={(e) => set({ type: e.target.value as LiveCollectionType })}
+                onChange={(e) => set({ type: e.target.value as LiveCollectionType, loanId: "" })}
                 placeholder="Select a type"
                 options={LIVE_COLLECTION_TYPES.map((t) => ({ value: t, label: t === "deposit" ? "Deposit collection" : TRANSACTION_TYPE[t] }))}
                 error={errors.type}
-                description="Loan repayments arrive with the loan module. Withdrawals cannot be recorded in the field."
+                description="Withdrawals cannot be recorded in the field."
               />
+              {isRepayment && (
+                <SelectField
+                  label="Loan"
+                  required
+                  value={draft.loanId}
+                  onChange={(e) => {
+                    const loan = repayableLoans.find((l) => l.id === e.target.value)
+                    set({ loanId: e.target.value, ...(loan ? { accountId: loan.accountId } : {}) })
+                  }}
+                  placeholder={repayable.isLoading ? "Loading…" : repayableLoans.length ? "Select the loan" : "No active loan to repay"}
+                  options={repayableLoans.map((l) => ({ value: l.id, label: `${l.reference} · ${l.accountNumberMasked} · collectable ${formatGhs(l.collectablePesewas)}`, disabled: l.collectablePesewas <= 0 }))}
+                  error={errors.loanId ?? (repayable.isError ? apiErrorOf(repayable.error).message : undefined)}
+                  description={chosenLoan ? `${LIVE_LOAN_STATUS[chosenLoan.displayStatus].label} · next due ${dueDay(chosenLoan.nextDueDate)}${chosenLoan.arrearsPesewas ? ` · arrears ${formatGhs(chosenLoan.arrearsPesewas)}` : ""}${chosenLoan.pendingRepaymentPesewas ? ` · ${formatGhs(chosenLoan.pendingRepaymentPesewas)} awaiting verification` : ""}` : "Only active loans on this customer's accounts are listed."}
+                />
+              )}
               <TextField label="Amount (GHS)" required inputMode="decimal" autoComplete="off" placeholder="0.00" value={draft.amount} onChange={(e) => set({ amount: e.target.value })} error={errors.amount ?? errors.amountPesewas} />
               <TextField
                 label="Collected at"
@@ -543,9 +576,10 @@ export function LiveNewCollectionPage() {
             <DetailList
               items={[
                 { label: "Customer", value: `${customer.fullName} (${customer.reference})` },
-                { label: "Account", value: (() => { const a = accounts.data?.accounts.find((x) => x.id === draft.accountId); return a ? `•••${a.accountNumber.slice(-4)} · ${ACCOUNT_TYPE[a.type]}` : "—" })() },
+                { label: "Account", value: (() => { const a = accounts.data?.accounts.find((x) => x.id === (chosenLoan?.accountId ?? draft.accountId)); return a ? `•••${a.accountNumber.slice(-4)} · ${ACCOUNT_TYPE[a.type]}` : "—" })() },
                 { label: "Field visit", value: chosenVisit?.reference ?? "Unscheduled" },
                 { label: "Type", value: draft.type ? TRANSACTION_TYPE[draft.type] : "—" },
+                ...(chosenLoan ? [{ label: "Loan", value: `${chosenLoan.reference} (collectable ${formatGhs(chosenLoan.collectablePesewas)})` }] : []),
                 { label: "Amount", value: <span className="font-heading text-xl font-bold tabular-nums">{formatGhs(parseCedisToPesewas(draft.amount.trim()) ?? 0)}</span> },
                 { label: "Method", value: COLLECTION_METHOD[draft.method] },
                 { label: "Collected at", value: formatDateTime(fromDateTimeInputValue(draft.collectedAt)) },
@@ -637,7 +671,7 @@ export function LiveDailySummaryPage() {
             <StatCard icon={CalendarCheck} label="Visits scheduled" value={s.assignedVisits} hint={`${s.recordedVisits} visits recorded`} />
             <StatCard icon={TriangleAlert} accent="warning" label="Unsuccessful visits" value={s.unsuccessfulVisits} hint={`${s.followUpVisits} need follow-up`} />
             <StatCard icon={HandCoins} accent="violet" label="Submitted collections" value={s.submittedCollections} hint={`${formatGhs(s.submittedPesewas)} · cash ${formatGhs(s.byMethod.cash)} · MoMo ${formatGhs(s.byMethod.mobile_money)}`} />
-            <StatCard icon={Hourglass} accent="info" label="Pending verification" value={formatGhs(s.pendingPesewas)} hint="Approved amount: not connected" />
+            <StatCard icon={Hourglass} accent="info" label="Pending verification" value={formatGhs(s.pendingPesewas)} hint={`Approved ${formatGhs(s.approvedPesewas)} · ${s.rejectedCollections} rejected`} />
           </StatGrid>
           <p role="note" className="rounded-md border border-info/35 bg-info/10 px-3 py-2 text-sm">
             {s.message} Daily cash declarations and reconciliation are not available yet.

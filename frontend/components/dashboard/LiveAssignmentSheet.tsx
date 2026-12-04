@@ -182,7 +182,7 @@ export function AssignmentFormDialog({
           disabled={Boolean(editing)}
           onChange={(e) => set({ purpose: e.target.value as AssignmentPurpose, ...(isCollectionVisit(e.target.value as AssignmentPurpose) ? {} : { amount: "" }) })}
           options={options(ENABLED_PURPOSES, (p) => ASSIGNMENT_PURPOSE[p])}
-          description="Loan repayment visits become available with the loan module."
+          description="Loan repayment visits need an active loan whose designated account is selected below."
         />
         <SelectField
           label={financial ? "Account" : "Account (optional)"}

@@ -27,7 +27,47 @@ export type StatementProps = {
  */
 export function StatementDocument({ institution, customerName, account, periodStart, periodEnd, generatedAt, statement }: StatementProps) {
   return (
-    <article aria-label={`Statement for ${maskAccountNumber(account.accountNumber)}`} className="flex min-w-0 flex-col gap-4 rounded-xl border border-border bg-surface p-4 sm:p-5 print:border-0 print:p-0">
+    <StatementView
+      institution={institution}
+      customerName={customerName}
+      accountLabel={`${maskAccountNumber(account.accountNumber)} · ${account.nickname}`}
+      accountType={ACCOUNT_TYPE[account.type]}
+      periodStart={periodStart}
+      periodEnd={periodEnd}
+      generatedAt={generatedAt}
+      opening={statement.opening}
+      credits={statement.credits}
+      debits={statement.debits}
+      closing={statement.closing}
+      lines={statement.lines.map((line) => ({ key: line.tx.id, postedAt: line.postedAt, reference: line.tx.id, description: statementDescription(line.tx), credit: line.credit, debit: line.debit, balance: line.balance }))}
+      note={`Postings are dated when independently approved. Pending and rejected entries are excluded${statement.pending.length ? ` (${statement.pending.length} pending in this period, not included)` : ""}. Reversed entries remain listed, with their approved reversal shown as a separate debit. Loan repayments settle the loan, not this account.`}
+      footer="Fictional data generated for an academic prototype. No real money, customer or bank record is represented."
+    />
+  )
+}
+
+export type StatementViewLine = { key: string; postedAt: number; reference: string; description: string; credit: number; debit: number; balance: number }
+export type StatementViewProps = {
+  institution: string
+  customerName: string
+  accountLabel: string
+  accountType: string
+  periodStart: number
+  periodEnd: number
+  generatedAt: number
+  opening: number
+  credits: number
+  debits: number
+  closing: number
+  lines: StatementViewLine[]
+  note: string
+  footer: string
+}
+
+/** Presentational statement shared by demo and live statements. */
+export function StatementView({ institution, customerName, accountLabel, accountType, periodStart, periodEnd, generatedAt, opening, credits, debits, closing, lines, note, footer }: StatementViewProps) {
+  return (
+    <article aria-label={`Statement for ${accountLabel}`} className="flex min-w-0 flex-col gap-4 rounded-xl border border-border bg-surface p-4 sm:p-5 print:border-0 print:p-0">
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex items-center gap-3">
           <BrandMark className="size-10" />
@@ -44,8 +84,8 @@ export function StatementDocument({ institution, customerName, account, periodSt
       <dl className="grid gap-x-6 gap-y-1.5 text-sm sm:grid-cols-2">
         {[
           ["Customer", customerName],
-          ["Account", `${maskAccountNumber(account.accountNumber)} · ${account.nickname}`],
-          ["Account type", ACCOUNT_TYPE[account.type]],
+          ["Account", accountLabel],
+          ["Account type", accountType],
           ["Statement period", `${formatDate(periodStart)} – ${formatDate(periodEnd)}`],
         ].map(([label, value]) => (
           <div key={label} className="flex min-w-0 flex-wrap justify-between gap-x-3">
@@ -56,10 +96,10 @@ export function StatementDocument({ institution, customerName, account, periodSt
       </dl>
       <div className="@container">
         <div className="grid grid-cols-1 gap-3 @xs:grid-cols-2 @2xl:grid-cols-4">
-          <MiniStat label="Opening balance" value={formatGhs(statement.opening)} />
-          <MiniStat label="Approved credits" value={formatGhs(statement.credits)} />
-          <MiniStat label="Approved debits" value={formatGhs(statement.debits)} />
-          <MiniStat label="Closing balance" value={formatGhs(statement.closing)} />
+          <MiniStat label="Opening balance" value={formatGhs(opening)} />
+          <MiniStat label="Approved credits" value={formatGhs(credits)} />
+          <MiniStat label="Approved debits" value={formatGhs(debits)} />
+          <MiniStat label="Closing balance" value={formatGhs(closing)} />
         </div>
       </div>
       <div className="overflow-x-auto rounded-lg border border-border">
@@ -81,19 +121,19 @@ export function StatementDocument({ institution, customerName, account, periodSt
               <TableCell colSpan={4} className="text-muted-foreground">
                 Opening balance
               </TableCell>
-              <TableCell className="text-right font-semibold tabular-nums">{formatGhs(statement.opening)}</TableCell>
+              <TableCell className="text-right font-semibold tabular-nums">{formatGhs(opening)}</TableCell>
             </TableRow>
-            {statement.lines.map((line) => (
-              <TableRow key={line.tx.id}>
+            {lines.map((line) => (
+              <TableRow key={line.key}>
                 <TableCell className="tabular-nums">{formatDate(line.postedAt)}</TableCell>
-                <TableCell className="font-mono text-xs">{line.tx.id}</TableCell>
-                <TableCell>{statementDescription(line.tx)}</TableCell>
+                <TableCell className="font-mono text-xs">{line.reference}</TableCell>
+                <TableCell>{line.description}</TableCell>
                 <TableCell className="text-right tabular-nums">{line.credit ? formatGhs(line.credit) : ""}</TableCell>
                 <TableCell className="text-right tabular-nums">{line.debit ? formatGhs(line.debit) : ""}</TableCell>
                 <TableCell className="text-right tabular-nums">{formatGhs(line.balance)}</TableCell>
               </TableRow>
             ))}
-            {statement.lines.length === 0 && (
+            {lines.length === 0 && (
               <TableRow>
                 <TableCell colSpan={6} className="py-6 text-center text-muted-foreground">
                   No approved postings in this period.
@@ -105,15 +145,13 @@ export function StatementDocument({ institution, customerName, account, periodSt
               <TableCell colSpan={4} className="font-semibold">
                 Closing balance
               </TableCell>
-              <TableCell className="text-right font-bold tabular-nums">{formatGhs(statement.closing)}</TableCell>
+              <TableCell className="text-right font-bold tabular-nums">{formatGhs(closing)}</TableCell>
             </TableRow>
           </TableBody>
         </Table>
       </div>
-      <p className="text-xs text-muted-foreground">
-        Postings are dated when independently approved. Pending and rejected entries are excluded{statement.pending.length ? ` (${statement.pending.length} pending in this period, not included)` : ""}. Reversed entries remain listed, with their approved reversal shown as a separate debit. Loan repayments settle the loan, not this account.
-      </p>
-      <p className="border-t border-border pt-3 text-xs text-muted-foreground">Fictional data generated for an academic prototype. No real money, customer or bank record is represented.</p>
+      <p className="text-xs text-muted-foreground">{note}</p>
+      <p className="border-t border-border pt-3 text-xs text-muted-foreground">{footer}</p>
     </article>
   )
 }
@@ -123,6 +161,16 @@ export function StatementPrintCopy(props: StatementProps) {
   return createPortal(
     <div data-receipt-print="" className="mx-auto hidden max-w-3xl print:block">
       <StatementDocument {...props} />
+    </div>,
+    document.body
+  )
+}
+
+/** Print-only copy of any statement view (live statements). */
+export function StatementViewPrintCopy(props: StatementViewProps) {
+  return createPortal(
+    <div data-receipt-print="" className="mx-auto hidden max-w-3xl print:block">
+      <StatementView {...props} />
     </div>,
     document.body
   )

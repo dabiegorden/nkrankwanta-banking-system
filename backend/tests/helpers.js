@@ -1,5 +1,7 @@
 // Shared helpers for the backend integration tests.
 import { createHmac } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { parse } from "dotenv";
 
 export const ORIGIN = "http://localhost:5173";
 
@@ -65,3 +67,24 @@ export function totpFromUri(uri) {
 }
 
 export const wrongCode = (code) => (code === "000000" ? "111111" : "000000");
+
+/**
+ * Points the suite at the disposable Neon test branch. Financial records
+ * (transactions, journals, postings, receipts) can never be deleted, so
+ * integration tests must not run against the main database: they refuse to
+ * start unless TEST_DATABASE_URL (backend/src/.env or the environment) names
+ * a different database. Reset the branch from its parent in Neon to clear
+ * accumulated test records; nothing in the application deletes them.
+ *
+ * The owner may explicitly allow one run against the configured development
+ * database (whose test records then remain) with ALLOW_MAIN_DB_TESTS=true on
+ * the command line; it is never read from the .env file.
+ */
+export function useTestDatabase() {
+  const file = parse(readFileSync(new URL("../src/.env", import.meta.url)));
+  if (process.env.ALLOW_MAIN_DB_TESTS === "true" && !process.env.TEST_DATABASE_URL && !file.TEST_DATABASE_URL) return;
+  const url = process.env.TEST_DATABASE_URL || file.TEST_DATABASE_URL;
+  if (!url) throw new Error("TEST_DATABASE_URL is not set: integration tests run only on a disposable Neon test branch (or with ALLOW_MAIN_DB_TESTS=true, explicitly).");
+  if (url === file.DATABASE_URL) throw new Error("TEST_DATABASE_URL must name a test branch, not the main DATABASE_URL.");
+  process.env.DATABASE_URL = url;
+}

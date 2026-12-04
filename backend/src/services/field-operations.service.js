@@ -18,7 +18,7 @@ import {
   SUBMISSION_ID,
 } from "../libs/banking-rules.js";
 import { user } from "../models/auth.schema.js";
-import { bankAccount, bankTransaction, collectorProfile, customer, customerKyc, fieldAssignment, fieldVisit } from "../models/banking.schema.js";
+import { bankAccount, bankTransaction, collectorProfile, customer, customerKyc, fieldAssignment, fieldVisit, loan } from "../models/banking.schema.js";
 import { listEntityEvents, recordBankingEvent } from "./banking-audit.service.js";
 import { notifyStaff } from "./banking-notification.service.js";
 
@@ -393,6 +393,10 @@ async function checkAssignmentTarget(tx, { customerId, collectorId, purpose, acc
     if (!account || account.customerId !== customerId) throw invalid({ accountId: "Select one of this customer's accounts." });
     if (financial && account.status !== "active") throw conflict("ACCOUNT_NOT_ELIGIBLE", `This account is ${account.status}; collection visits need an active account.`);
   }
+  if (purpose === "loan_repayment") {
+    const [active] = await tx.select({ id: loan.id }).from(loan).where(and(eq(loan.customerId, customerId), eq(loan.accountId, accountId), eq(loan.status, "active"))).limit(1);
+    if (!active) throw conflict("LOAN_NOT_ELIGIBLE", "Loan repayment visits need an active loan whose designated account is the selected account.");
+  }
   if (scheduledFor !== undefined) {
     const today = accraToday();
     if (scheduledFor < today) throw invalid({ scheduledFor: "must be today or later" });
@@ -421,7 +425,7 @@ async function noticeCollector(collectorId, assignment, event, reason, key) {
 export async function createAssignment(input, context) {
   const { actor } = context;
   const { requestKey, ...values } = input;
-  if (!ENABLED_ASSIGNMENT_PURPOSES.includes(values.purpose)) throw invalid({ purpose: "Loan repayment visits become available with the loan module." });
+  if (!ENABLED_ASSIGNMENT_PURPOSES.includes(values.purpose)) throw invalid({ purpose: "This visit purpose is not available." });
   const outcome = await db.transaction(async (tx) => {
     await lockCollector(tx, values.collectorId);
     await checkAssignmentTarget(tx, values);

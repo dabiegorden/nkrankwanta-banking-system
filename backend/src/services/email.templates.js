@@ -241,6 +241,84 @@ export const emailTemplates = {
     }),
   }),
 
+  /** Customer notice of a verification decision. Internal rejection reasons are never included. */
+  transactionDecision: ({ name, event, reference, amount, maskedAccount, receiptReference }) => {
+    const copy = {
+      approved: ["approved and credited", "Your collection was independently verified and credited to your account. Your receipt is available in the portal."],
+      rejected: ["could not be verified", "Your collection could not be verified and has not been credited. The bank will follow up with you; you can also contact the bank and quote the reference."],
+      reversed: ["reversed", "An approved collection on your account was reversed by the bank. The original receipt is kept for your records and both entries appear on your statement."],
+    }[event];
+    return {
+      subject: `${BRAND}: transaction ${reference} ${copy[0]}`,
+      ...layout({
+        heading: `Hello ${name}`,
+        intro: copy[1],
+        rows: [["Transaction reference", reference], ["Amount", amount], ["Account", maskedAccount], ...(receiptReference ? [["Receipt", receiptReference]] : [])],
+        outro: "Academic prototype record. If you do not recognise this transaction, contact the bank immediately.",
+      }),
+    };
+  },
+
+  /** Collector notice of a verification decision on their collection, with permitted correction instructions. */
+  collectionDecision: ({ name, event, reference, amount, reason, instructions }) => ({
+    subject: `${BRAND}: collection ${reference} ${event === "approved" ? "approved" : event === "correction" ? "returned for correction" : "rejected"}`,
+    ...layout({
+      heading: `Hello ${name}`,
+      intro:
+        event === "approved"
+          ? "A Bank Officer independently approved your collection. The final receipt is available in the portal."
+          : event === "correction"
+            ? "A Bank Officer rejected your collection and asked for one corrected submission. Open Transaction Status in the portal to submit it."
+            : "A Bank Officer rejected your collection. No correction was requested; follow up with the customer and your supervisor.",
+      rows: [["Transaction reference", reference], ["Amount", amount], ...(reason ? [["Reason", reason]] : []), ...(instructions ? [["Correction instructions", instructions]] : [])],
+      outro: "Do not collect again for this reference unless instructed.",
+    }),
+  }),
+
+  /** Customer loan notices. Internal appraisal notes and rejection reasons are never included. */
+  loanNotice: ({ name, event, loanReference, reference, amount, maskedAccount, receiptReference, firstDueDate }) => {
+    const copy = {
+      application_submitted: ["application submitted", "Your loan application was recorded and submitted for independent review by a Bank Officer. No funds have moved."],
+      approved: ["approved", "Your loan application was approved. The funds are credited only after a separate disbursement is independently verified; you will be notified."],
+      rejected: ["not approved", "Your loan application was not approved. Contact the bank for more information."],
+      disbursed: ["disbursed", "Your loan was disbursed to your account. Your repayment schedule is available in the portal."],
+      repayment_submitted: ["repayment recorded", "A bank Collector recorded a loan repayment from you. It is PENDING INDEPENDENT VERIFICATION and does not yet reduce your loan. This message is not a receipt."],
+      repayment_approved: ["repayment approved", "Your loan repayment was independently verified and applied to your loan. Your receipt is available in the portal."],
+      repayment_rejected: ["repayment not verified", "A loan repayment could not be verified and has not been applied to your loan. Contact the bank and quote the reference."],
+      completed: ["fully repaid", "Your loan is fully repaid. Thank you."],
+    }[event];
+    return {
+      subject: `${BRAND}: loan ${loanReference} ${copy[0]}`,
+      ...layout({
+        heading: `Hello ${name}`,
+        intro: copy[1],
+        rows: [
+          ["Loan reference", loanReference],
+          ...(reference ? [["Transaction reference", reference]] : []),
+          ...(amount ? [["Amount", amount]] : []),
+          ...(maskedAccount ? [["Account", maskedAccount]] : []),
+          ...(firstDueDate ? [["First instalment due", firstDueDate]] : []),
+          ...(receiptReference ? [["Receipt", receiptReference]] : []),
+        ],
+        outro: "Academic prototype record under simplified demonstration loan terms. If you do not recognise this loan, contact the bank immediately.",
+      }),
+    };
+  },
+
+  /** Staff loan workflow notices (Bank Officer review assignment, Administrator returned application). */
+  loanStaffNotice: ({ name, event, loanReference, reason }) => ({
+    subject: `${BRAND}: loan ${loanReference} ${event === "returned" ? "returned for correction" : "assigned for review"}`,
+    ...layout({
+      heading: `Hello ${name}`,
+      intro:
+        event === "returned"
+          ? "A Bank Officer returned this loan application for correction. Edit the draft and resubmit it for review."
+          : "A loan application was assigned to you for independent review. Open Loan Applications in the portal.",
+      rows: [["Loan reference", loanReference], ...(reason ? [["Reason", reason]] : [])],
+      outro: "Do not act on loan records outside the portal.",
+    }),
+  }),
+
   newDeviceSignIn: ({ deviceLabel, ...details }) => ({
     subject: `${BRAND}: sign-in from a new device`,
     ...layout({

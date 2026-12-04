@@ -363,9 +363,32 @@ export const bankTransaction = pgTable(
     reviewedBy: text("reviewed_by").references(() => user.id, { onDelete: "restrict" }),
     reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
     reviewReason: text("review_reason"),
+    /* Phase 9C: review queue, corrections and reversals. */
+    /** Bank Officer responsible for the independent review (claimed or assigned). */
+    assignedReviewerId: text("assigned_reviewer_id").references(() => user.id, { onDelete: "restrict" }),
+    assignedReviewerAt: timestamp("assigned_reviewer_at", { withTimezone: true }),
+    assignedReviewerBy: text("assigned_reviewer_by").references(() => user.id, { onDelete: "restrict" }),
+    /** Set on rejection when the Collector may submit one corrected collection. */
+    correctionRequested: boolean("correction_requested").notNull().default(false),
+    correctionInstructions: text("correction_instructions"),
+    /** A corrected submission links to the rejected original it replaces. */
+    correctsTransactionId: uuid("corrects_transaction_id").references(() => bankTransaction.id, { onDelete: "restrict" }),
+    /** A reversal links to the approved original it compensates. */
+    reversesTransactionId: uuid("reverses_transaction_id").references(() => bankTransaction.id, { onDelete: "restrict" }),
+    /** Phase 9D: the loan a disbursement or repayment belongs to. */
+    loanId: uuid("loan_id").references(() => loan.id, { onDelete: "restrict" }),
     ...timestamps,
   },
   (t) => [
+    check("bank_transaction_loan_link_check", sql`(${t.type} in ('loan_disbursement', 'loan_repayment')) = (${t.loanId} is not null)`),
+    index("bank_transaction_loan_idx").on(t.loanId, t.status),
+    uniqueIndex("bank_transaction_disbursement_open_uq").on(t.loanId).where(sql`${t.type} = 'loan_disbursement' and ${t.status} in ('pending_verification', 'approved')`),
+    uniqueIndex("bank_transaction_corrects_uq").on(t.correctsTransactionId),
+    uniqueIndex("bank_transaction_reverses_open_uq").on(t.reversesTransactionId).where(sql`${t.status} in ('pending_verification', 'approved')`),
+    index("bank_transaction_reviewer_idx").on(t.assignedReviewerId, t.status),
+    check("bank_transaction_reviewer_check", sql`${t.assignedReviewerId} is null or ${t.assignedReviewerId} <> ${t.initiatedBy}`),
+    check("bank_transaction_reversal_link_check", sql`(${t.type} = 'reversal') = (${t.reversesTransactionId} is not null)`),
+    check("bank_transaction_correction_check", sql`not ${t.correctionRequested} or ${t.status} = 'rejected'`),
     uniqueIndex("bank_transaction_reference_uq").on(t.reference),
     uniqueIndex("bank_transaction_submission_uq").on(t.initiatedBy, t.clientSubmissionId),
     index("bank_transaction_account_idx").on(t.accountId),
@@ -386,5 +409,273 @@ export const bankTransaction = pgTable(
     check("bank_transaction_status_check", sql`${t.status} in ('pending_verification', 'approved', 'rejected', 'reversed')`),
     check("bank_transaction_maker_checker", sql`${t.reviewedBy} is null or ${t.reviewedBy} <> ${t.initiatedBy}`),
     check("bank_transaction_field_check", sql`${t.channel} <> 'field' or (${t.collectorId} is not null and ${t.clientSubmissionId} is not null and ${t.collectionMethod} is not null and ${t.collectedAt} is not null)`),
+  ],
+);
+
+/* ------------------------------------------------------- financial ledger -- */
+/*
+ * Phase 9C simplified academic ledger (not a certified general ledger). Each
+ * approved transaction posts exactly one balanced journal:
+ *   collection approval: debit field_cash_clearing, credit customer_deposits
+ *   reversal approval:   debit customer_deposits,   credit field_cash_clearing
+ * `customer_deposits` lines carry the bank account; an account's balance is
+ * credits minus debits of its approved postings. Journals, postings and
+ * receipts are append-only (database triggers) and nothing stores a balance.
+ */
+export const journalReferenceSeq = pgSequence("ledger_journal_reference_seq", { startWith: 1 });
+export const receiptReferenceSeq = pgSequence("financial_receipt_reference_seq", { startWith: 1 });
+
+export const ledgerJournal = pgTable(
+  "ledger_journal",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    reference: text("reference")
+      .notNull()
+      .default(sql`('JNL-' || lpad(nextval('ledger_journal_reference_seq')::text, 8, '0'))`),
+    transactionId: uuid("transaction_id")
+      .notNull()
+      .references(() => bankTransaction.id, { onDelete: "restrict" }),
+    kind: text("kind").notNull(),
+    /** The independent approver whose decision this journal records. */
+    approvedBy: text("approved_by")
+      .notNull()
+      .references(() => user.id, { onDelete: "restrict" }),
+    correlationId: text("correlation_id").notNull(),
+    postedAt: timestamp("posted_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("ledger_journal_reference_uq").on(t.reference),
+    uniqueIndex("ledger_journal_transaction_uq").on(t.transactionId),
+    index("ledger_journal_posted_idx").on(t.postedAt),
+    check("ledger_journal_kind_check", sql`${t.kind} in ('collection', 'reversal', 'loan_disbursement', 'loan_repayment')`),
+  ],
+);
+
+export const ledgerPosting = pgTable(
+  "ledger_posting",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    journalId: uuid("journal_id")
+      .notNull()
+      .references(() => ledgerJournal.id, { onDelete: "restrict" }),
+    transactionId: uuid("transaction_id")
+      .notNull()
+      .references(() => bankTransaction.id, { onDelete: "restrict" }),
+    ledgerAccount: text("ledger_account").notNull(),
+    bankAccountId: uuid("bank_account_id").references(() => bankAccount.id, { onDelete: "restrict" }),
+    direction: text("direction").notNull(),
+    amountPesewas: bigint("amount_pesewas", { mode: "number" }).notNull(),
+    currency: text("currency").notNull().default("GHS"),
+    postedAt: timestamp("posted_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [
+    uniqueIndex("ledger_posting_line_uq").on(t.journalId, t.ledgerAccount, t.direction),
+    index("ledger_posting_account_idx").on(t.bankAccountId, t.postedAt, t.id),
+    index("ledger_posting_transaction_idx").on(t.transactionId),
+    check("ledger_posting_account_check", sql`${t.ledgerAccount} in ('customer_deposits', 'field_cash_clearing', 'loan_principal_receivable', 'loan_interest_income')`),
+    check("ledger_posting_bank_account_check", sql`(${t.ledgerAccount} = 'customer_deposits') = (${t.bankAccountId} is not null)`),
+    check("ledger_posting_direction_check", sql`${t.direction} in ('debit', 'credit')`),
+    check("ledger_posting_amount_check", sql`${t.amountPesewas} > 0`),
+    check("ledger_posting_currency_check", sql`${t.currency} = 'GHS'`),
+  ],
+);
+
+/** One final receipt per approved collection. A later reversal is shown on read; the receipt never changes. */
+export const financialReceipt = pgTable(
+  "financial_receipt",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    reference: text("reference")
+      .notNull()
+      .default(sql`('RCP-' || lpad(nextval('financial_receipt_reference_seq')::text, 8, '0'))`),
+    transactionId: uuid("transaction_id")
+      .notNull()
+      .references(() => bankTransaction.id, { onDelete: "restrict" }),
+    journalId: uuid("journal_id")
+      .notNull()
+      .references(() => ledgerJournal.id, { onDelete: "restrict" }),
+    customerId: uuid("customer_id")
+      .notNull()
+      .references(() => customer.id, { onDelete: "restrict" }),
+    accountId: uuid("account_id")
+      .notNull()
+      .references(() => bankAccount.id, { onDelete: "restrict" }),
+    amountPesewas: bigint("amount_pesewas", { mode: "number" }).notNull(),
+    currency: text("currency").notNull().default("GHS"),
+    approvedBy: text("approved_by")
+      .notNull()
+      .references(() => user.id, { onDelete: "restrict" }),
+    approvedAt: timestamp("approved_at", { withTimezone: true }).notNull(),
+    issuedAt: timestamp("issued_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("financial_receipt_reference_uq").on(t.reference),
+    uniqueIndex("financial_receipt_transaction_uq").on(t.transactionId),
+    index("financial_receipt_customer_idx").on(t.customerId, t.issuedAt),
+    check("financial_receipt_amount_check", sql`${t.amountPesewas} > 0`),
+    check("financial_receipt_currency_check", sql`${t.currency} = 'GHS'`),
+  ],
+);
+
+/**
+ * Notification intents recorded inside the financial transaction, delivered
+ * after commit. The unique event key makes retries reuse the same intent;
+ * provider delivery stays best-effort and its outcome is recorded honestly.
+ */
+export const bankingNotificationIntent = pgTable(
+  "banking_notification_intent",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    eventKey: text("event_key").notNull(),
+    transactionId: uuid("transaction_id")
+      .notNull()
+      .references(() => bankTransaction.id, { onDelete: "restrict" }),
+    recipient: text("recipient").notNull(),
+    template: text("template").notNull(),
+    payload: jsonb("payload").notNull().default({}),
+    status: text("status").notNull().default("pending"),
+    emailStatus: text("email_status"),
+    smsStatus: text("sms_status"),
+    attempts: integer("attempts").notNull().default(0),
+    ...timestamps,
+  },
+  (t) => [
+    uniqueIndex("banking_notification_event_uq").on(t.eventKey),
+    index("banking_notification_status_idx").on(t.status, t.createdAt),
+    check("banking_notification_recipient_check", sql`${t.recipient} in ('customer', 'collector')`),
+    check("banking_notification_status_check", sql`${t.status} in ('pending', 'processing', 'delivered', 'failed')`),
+  ],
+);
+
+/* ------------------------------------------------------------------ loans -- */
+/*
+ * Phase 9D loans. Values mirror src/libs/banking-rules.js; arithmetic lives
+ * only in src/libs/loan-calculations.js. Money moves solely through the
+ * canonical bank_transaction rows (loan_disbursement, loan_repayment) and
+ * their balanced journals. No outstanding-balance column exists: obligations
+ * are derived from the contractual instalments minus approved allocations.
+ * Instalments and allocations are append-only; loan history is the banking
+ * audit trail (entity type "loan").
+ */
+export const loanReferenceSeq = pgSequence("loan_reference_seq", { startWith: 1 });
+
+export const loan = pgTable(
+  "loan",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    reference: text("reference")
+      .notNull()
+      .default(sql`('LN-' || lpad(nextval('loan_reference_seq')::text, 6, '0'))`),
+    customerId: uuid("customer_id")
+      .notNull()
+      .references(() => customer.id, { onDelete: "restrict" }),
+    /** Designated account: receives the disbursement and identifies the loan's customer account. */
+    accountId: uuid("account_id")
+      .notNull()
+      .references(() => bankAccount.id, { onDelete: "restrict" }),
+    purpose: text("purpose").notNull(),
+    requestedPrincipalPesewas: bigint("requested_principal_pesewas", { mode: "number" }).notNull(),
+    approvedPrincipalPesewas: bigint("approved_principal_pesewas", { mode: "number" }),
+    /** Flat annual rate in basis points (2400 = 24.00 %). */
+    annualRateBps: integer("annual_rate_bps").notNull(),
+    interestMethod: text("interest_method").notNull().default("flat"),
+    termMonths: integer("term_months").notNull(),
+    repaymentFrequency: text("repayment_frequency").notNull().default("monthly"),
+    status: text("status").notNull().default("draft"),
+    /** The Administrator who recorded the application (the maker). */
+    recordedBy: text("recorded_by")
+      .notNull()
+      .references(() => user.id, { onDelete: "restrict" }),
+    submittedAt: timestamp("submitted_at", { withTimezone: true }),
+    assignedReviewerId: text("assigned_reviewer_id").references(() => user.id, { onDelete: "restrict" }),
+    assignedReviewerAt: timestamp("assigned_reviewer_at", { withTimezone: true }),
+    assignedReviewerBy: text("assigned_reviewer_by").references(() => user.id, { onDelete: "restrict" }),
+    reviewedBy: text("reviewed_by").references(() => user.id, { onDelete: "restrict" }),
+    reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+    reviewDecision: text("review_decision"),
+    /** Internal: never shown to customers. */
+    decisionReason: text("decision_reason"),
+    appraisalNotes: text("appraisal_notes"),
+    disbursementTransactionId: uuid("disbursement_transaction_id").references(() => bankTransaction.id, { onDelete: "restrict" }),
+    disbursedAt: timestamp("disbursed_at", { withTimezone: true }),
+    /** Africa/Accra business date of disbursement: the schedule anchor. */
+    disbursedOn: date("disbursed_on"),
+    completedAt: timestamp("completed_at", { withTimezone: true }),
+    requestKey: text("request_key"),
+    ...timestamps,
+  },
+  (t) => [
+    uniqueIndex("loan_reference_uq").on(t.reference),
+    uniqueIndex("loan_request_key_uq").on(t.requestKey),
+    uniqueIndex("loan_disbursement_uq").on(t.disbursementTransactionId),
+    index("loan_customer_idx").on(t.customerId, t.status),
+    index("loan_status_idx").on(t.status, t.createdAt),
+    index("loan_reviewer_idx").on(t.assignedReviewerId, t.status),
+    check("loan_status_check", sql`${t.status} in ('draft', 'pending_review', 'approved', 'rejected', 'pending_disbursement', 'active', 'completed')`),
+    check("loan_principal_check", sql`${t.requestedPrincipalPesewas} between 10000 and 10000000`),
+    check("loan_approved_principal_check", sql`${t.approvedPrincipalPesewas} is null or (${t.approvedPrincipalPesewas} > 0 and ${t.approvedPrincipalPesewas} <= ${t.requestedPrincipalPesewas})`),
+    check("loan_rate_check", sql`${t.annualRateBps} between 0 and 6000`),
+    check("loan_term_check", sql`${t.termMonths} between 1 and 36`),
+    check("loan_method_check", sql`${t.interestMethod} = 'flat'`),
+    check("loan_frequency_check", sql`${t.repaymentFrequency} = 'monthly'`),
+    check("loan_purpose_check", sql`length(trim(${t.purpose})) between 3 and 80`),
+    check("loan_reviewer_check", sql`${t.assignedReviewerId} is null or ${t.assignedReviewerId} <> ${t.recordedBy}`),
+    check("loan_maker_checker", sql`${t.reviewedBy} is null or ${t.reviewedBy} <> ${t.recordedBy}`),
+    check("loan_decision_check", sql`${t.reviewDecision} is null or ${t.reviewDecision} in ('approved', 'rejected', 'returned')`),
+    check(
+      "loan_approved_fields_check",
+      sql`${t.status} not in ('approved', 'pending_disbursement', 'active', 'completed') or (${t.approvedPrincipalPesewas} is not null and ${t.reviewedBy} is not null and ${t.reviewDecision} = 'approved')`,
+    ),
+    check("loan_disbursed_fields_check", sql`(${t.status} in ('active', 'completed')) = (${t.disbursedAt} is not null and ${t.disbursedOn} is not null and ${t.disbursementTransactionId} is not null)`),
+    check("loan_completed_check", sql`(${t.status} = 'completed') = (${t.completedAt} is not null)`),
+  ],
+);
+
+/** Contractual instalments, created once when the disbursement is approved. Append-only. */
+export const loanInstallment = pgTable(
+  "loan_installment",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    loanId: uuid("loan_id")
+      .notNull()
+      .references(() => loan.id, { onDelete: "restrict" }),
+    number: integer("number").notNull(),
+    dueDate: date("due_date").notNull(),
+    principalPesewas: bigint("principal_pesewas", { mode: "number" }).notNull(),
+    interestPesewas: bigint("interest_pesewas", { mode: "number" }).notNull(),
+    totalPesewas: bigint("total_pesewas", { mode: "number" }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("loan_installment_number_uq").on(t.loanId, t.number),
+    index("loan_installment_due_idx").on(t.dueDate),
+    check("loan_installment_number_check", sql`${t.number} between 1 and 36`),
+    check("loan_installment_amounts_check", sql`${t.principalPesewas} >= 0 and ${t.interestPesewas} >= 0 and ${t.totalPesewas} > 0 and ${t.totalPesewas} = ${t.principalPesewas} + ${t.interestPesewas}`),
+  ],
+);
+
+/** Immutable split of one approved repayment across instalments (principal and interest). */
+export const loanRepaymentAllocation = pgTable(
+  "loan_repayment_allocation",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    transactionId: uuid("transaction_id")
+      .notNull()
+      .references(() => bankTransaction.id, { onDelete: "restrict" }),
+    loanId: uuid("loan_id")
+      .notNull()
+      .references(() => loan.id, { onDelete: "restrict" }),
+    installmentId: uuid("installment_id")
+      .notNull()
+      .references(() => loanInstallment.id, { onDelete: "restrict" }),
+    principalPesewas: bigint("principal_pesewas", { mode: "number" }).notNull(),
+    interestPesewas: bigint("interest_pesewas", { mode: "number" }).notNull(),
+    allocatedAt: timestamp("allocated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("loan_allocation_line_uq").on(t.transactionId, t.installmentId),
+    index("loan_allocation_loan_idx").on(t.loanId),
+    index("loan_allocation_installment_idx").on(t.installmentId),
+    check("loan_allocation_amounts_check", sql`${t.principalPesewas} >= 0 and ${t.interestPesewas} >= 0 and ${t.principalPesewas} + ${t.interestPesewas} > 0`),
   ],
 );

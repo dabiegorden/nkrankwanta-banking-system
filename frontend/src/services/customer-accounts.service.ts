@@ -5,7 +5,8 @@ import type { EmailDelivery } from "@/src/services/admin-users.service"
  * Live customer and bank-account API (Phase 9A). The server scopes every
  * response to the signed-in role: Collectors receive minimal fields for
  * assigned customers only; Customers use the self-service endpoints.
- * Balances are not connected until the ledger exists (Phase 9C).
+ * Balances are aggregated from approved ledger postings (Phase 9C); pending
+ * collections are reported separately and never change a balance.
  */
 
 /** Customer records are never suspended; suspension applies to bank accounts and portal sign-in. */
@@ -18,9 +19,9 @@ export type LiveAccountStatus = "active" | "dormant" | "suspended" | "closed"
 export type Delivery = EmailDelivery | "no_recipient" | "not_sent" | "disabled" | "invalid_recipient"
 
 export interface LedgerInfo {
-  openingBalancePesewas: 0
-  ledgerConnected: false
-  balancePesewas: null
+  ledgerConnected: true
+  balancePesewas: number
+  pendingPesewas: number
 }
 
 export interface CustomerRecord {

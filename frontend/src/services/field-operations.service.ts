@@ -2,6 +2,7 @@ import type { AcknowledgmentDetails } from "@/components/collector/acknowledgmen
 import { COLLECTION_METHOD, TRANSACTION_TYPE } from "@/lib/banking-labels"
 import { apiRequest } from "@/src/services/api-client"
 import type { BankingEvent, Notifications } from "@/src/services/customer-accounts.service"
+import type { LoanPortfolio } from "@/src/services/loans.service"
 import type { AssignmentPriority, AssignmentPurpose, AssignmentStatus, CollectionMethod, TransactionStatus, VisitOutcome } from "@/src/types/banking.types"
 import { queryKeys } from "@/src/services/query-keys"
 import type { AccountStatus } from "@/src/types/auth.types"
@@ -10,18 +11,19 @@ import type { AccountStatus } from "@/src/types/auth.types"
  * Live field-operations API (Phase 9B): Collector operational profiles,
  * field assignments, visits and pending collections. The server scopes every
  * response to the signed-in role (Collectors: own records only; Customers:
- * own collections only). Amounts are integer pesewas. Collections stay
- * pending verification: approval, balances and receipts arrive in Phase 9C.
+ * own collections only). Amounts are integer pesewas. Collections are
+ * created pending verification; independent approval, balances and receipts
+ * live in transactions.service.ts (Phase 9C).
  */
 
-export type LiveCollectionType = "field_collection" | "deposit"
+export type LiveCollectionType = "field_collection" | "deposit" | "loan_repayment"
 export type NonfinancialOutcome = Exclude<VisitOutcome, "collection_received">
 export type StoredAssignmentStatus = Exclude<AssignmentStatus, "overdue">
 
-/** Truthful ledger state returned with every collection and summary. */
+/** Ledger state returned with every collection and summary. */
 export interface LedgerNotice {
-  ledgerConnected: false
-  approvedAmountsAvailable: false
+  ledgerConnected: true
+  approvedAmountsAvailable: true
   message: string
 }
 
@@ -130,6 +132,18 @@ export interface CollectionRecord extends LedgerNotice {
   visitReference?: string | null
   notes?: string
   clientSubmissionId?: string
+  // Verification outcome (Phase 9C). Reasons and instructions are staff and Collector only.
+  reviewedAt?: string | null
+  decidedAt?: string | null
+  reviewReason?: string | null
+  correctionRequested?: boolean
+  correctionInstructions?: string | null
+  correctsReference?: string | null
+  correctedByReference?: string | null
+  receiptId?: string | null
+  receiptReference?: string | null
+  loanId?: string | null
+  loanReference?: string | null
 }
 
 export interface Acknowledgment {
@@ -148,6 +162,7 @@ export interface Acknowledgment {
   status: TransactionStatus
   statusLabel: string
   assignmentReference: string | null
+  loanReference?: string | null
   generatedAt: string
 }
 
@@ -164,7 +179,9 @@ export interface DailySummary extends LedgerNotice {
   pendingCollections: number
   pendingPesewas: number
   byMethod: Record<CollectionMethod, number>
-  approvedPesewas: null
+  approvedPesewas: number
+  approvedCollections: number
+  rejectedCollections: number
   collections: CollectionRecord[]
   visits: Pick<VisitRecord, "id" | "reference" | "customerReference" | "customerName" | "outcome" | "visitedAt" | "recordedAt" | "assignmentReference" | "collectorName">[]
 }
@@ -178,6 +195,17 @@ export interface OperationsSummary extends LedgerNotice {
   assignments: { total: number; open: number; overdue: number; awaitingReview: number; completed: number; today: number }
   visits: { total: number; today: number }
   collections: { pendingCount: number; pendingPesewas: number; submittedCount: number; submittedPesewas: number; submittedTodayCount: number; submittedTodayPesewas: number }
+  financial: {
+    approvedCount: number
+    approvedPesewas: number
+    rejectedCount: number
+    reversedCount: number
+    customerDepositsPesewas: number
+    unassignedReviews: number
+    pendingReversals: number
+    receiptsCount: number
+  }
+  loans: LoanPortfolio
 }
 
 export interface AssignmentInput {
@@ -203,6 +231,10 @@ export interface CollectionPayload {
   collectedAt: string
   notes: string
   queuedAt?: string | null
+  /** Set when correcting a rejected collection whose reviewer requested a correction. */
+  correctsTransactionId?: string | null
+  /** Loan repayments only: the active loan being repaid (revalidated by the server on every sync). */
+  loanId?: string | null
 }
 
 export interface VisitPayload {
@@ -279,17 +311,17 @@ export const accraToday = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Af
 /** CSV file names for live exports (never labelled as demo data). */
 export const liveCsvName = (subject: string) => `nkb-${subject}-${accraToday()}.csv`
 
-/** Purposes an Administrator can schedule now (loan repayments arrive with the loan module). */
-export const ENABLED_PURPOSES: readonly AssignmentPurpose[] = ["deposit_collection", "kyc_follow_up", "account_follow_up"]
+/** Purposes an Administrator can schedule (loan repayment visits need an active loan, Phase 9D). */
+export const ENABLED_PURPOSES: readonly AssignmentPurpose[] = ["deposit_collection", "loan_repayment", "kyc_follow_up", "account_follow_up"]
 export const COLLECTION_PURPOSES: readonly AssignmentPurpose[] = ["deposit_collection", "loan_repayment"]
-export const LIVE_COLLECTION_TYPES: readonly LiveCollectionType[] = ["field_collection", "deposit"]
+export const LIVE_COLLECTION_TYPES: readonly LiveCollectionType[] = ["field_collection", "deposit", "loan_repayment"]
 export const NONFINANCIAL_OUTCOMES: readonly NonfinancialOutcome[] = ["customer_visited", "customer_unavailable", "follow_up_required", "no_collection", "unable_to_complete"]
 export const PENDING_ACK_NOTICE = "PENDING INDEPENDENT VERIFICATION — NOT AN APPROVED FINANCIAL RECEIPT"
 
 /* ------------------------------------------------- shared page helpers -- */
 
 /** Everything a field change can affect: lists, details, summaries and Collector workloads. */
-export const FIELD_KEYS = [queryKeys.field.all, queryKeys.operations, queryKeys.collectors.all] as const
+export const FIELD_KEYS = [queryKeys.field.all, queryKeys.operations, queryKeys.collectors.all, queryKeys.loans.all] as const
 
 export const isDue = (a: Pick<AssignmentRecord, "scheduledFor">) => a.scheduledFor <= accraToday()
 export const isCollectionVisit = (purpose: AssignmentPurpose) => COLLECTION_PURPOSES.includes(purpose)
@@ -304,7 +336,7 @@ export function acknowledgmentDetails(a: Acknowledgment): AcknowledgmentDetails 
     submissionId: "Recorded by the bank",
     customer: `${a.customerName} (${a.customerReference})`,
     account: a.accountNumberMasked,
-    loan: null,
+    loan: a.loanReference ?? null,
     collector: a.collectorName ?? "—",
     type: a.typeLabel,
     method: a.methodLabel,

@@ -50,8 +50,8 @@ export const pgErrorCode = (error) => error?.code ?? error?.cause?.code;
  * banking-rules.ts) so the server enforces what the portals explain.
  */
 export const ASSIGNMENT_PURPOSES = Object.freeze(["deposit_collection", "loan_repayment", "kyc_follow_up", "account_follow_up"]);
-/** Loan repayment visits arrive with the loan module (Phase 9D). */
-export const ENABLED_ASSIGNMENT_PURPOSES = Object.freeze(["deposit_collection", "kyc_follow_up", "account_follow_up"]);
+/** Every purpose is enabled since Phase 9D (loan repayment visits). */
+export const ENABLED_ASSIGNMENT_PURPOSES = ASSIGNMENT_PURPOSES;
 export const ASSIGNMENT_PRIORITIES = Object.freeze(["low", "normal", "high", "urgent"]);
 /** Stored statuses. "overdue" is derived on read: assigned / in progress past the scheduled day. */
 export const ASSIGNMENT_STATUSES = Object.freeze(["assigned", "in_progress", "submitted", "completed", "cancelled"]);
@@ -85,8 +85,31 @@ export const PURPOSE_COLLECTION_TYPES = Object.freeze({
  */
 export const TRANSACTION_TYPES = Object.freeze(["field_collection", "deposit", "withdrawal", "loan_repayment", "loan_disbursement", "adjustment", "reversal"]);
 export const TRANSACTION_STATUSES = Object.freeze(["pending_verification", "approved", "rejected", "reversed"]);
-/** The only types a Collector may submit in this phase (loan repayments: Phase 9D). */
+/** Deposit collections: credited to the customer's account on approval (and reversible). */
 export const COLLECTION_TYPES = Object.freeze(["field_collection", "deposit"]);
+/** Everything a Collector may submit: deposit collections and (Phase 9D) external loan repayments. */
+export const FIELD_COLLECTION_TYPES = Object.freeze([...COLLECTION_TYPES, "loan_repayment"]);
+export const LOAN_TRANSACTION_TYPES = Object.freeze(["loan_disbursement", "loan_repayment"]);
+
+/* ----------------------------------------------------------------- loans -- */
+/*
+ * Phase 9D loan lifecycle (stored statuses; "overdue" is derived on read from
+ * unpaid instalments past their due date). Database triggers mirror the
+ * transitions (drizzle/0011_loan_management.sql).
+ */
+export const LOAN_STATUSES = Object.freeze(["draft", "pending_review", "approved", "rejected", "pending_disbursement", "active", "completed"]);
+export const LOAN_TRANSITIONS = Object.freeze({
+  draft: ["pending_review"],
+  // Returned for correction goes back to draft for the recording Administrator.
+  pending_review: ["approved", "rejected", "draft"],
+  approved: ["pending_disbursement"],
+  // A rejected disbursement returns the loan to approved so a new request can be made.
+  pending_disbursement: ["active", "approved"],
+  active: ["completed"],
+  rejected: [],
+  completed: [],
+});
+export const canTransitionLoan = (from, to) => LOAN_TRANSITIONS[from]?.includes(to) ?? false;
 export const COLLECTION_METHODS = Object.freeze(["cash", "mobile_money"]);
 
 /** Largest single field collection: GHS 100,000.00 in integer pesewas (matches the frontend MAX_POSTING). */

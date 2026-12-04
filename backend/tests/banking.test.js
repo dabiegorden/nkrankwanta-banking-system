@@ -5,9 +5,10 @@
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
-import { Client, ORIGIN, setBaseUrl, totpFromUri } from "./helpers.js";
+import { Client, ORIGIN, setBaseUrl, totpFromUri, useTestDatabase } from "./helpers.js";
 
 process.env.NODE_ENV = "test";
+useTestDatabase();
 process.env.SMS_ENABLED = "false";
 process.env.TRUST_PROXY = "loopback";
 
@@ -309,8 +310,8 @@ test("accounts open at zero, with unique numbers, idempotency and immutable fina
   assert.match(savings.account.accountNumber, /^NKB\d{8}$/);
   assert.equal(savings.account.currency, "GHS");
   assert.equal(savings.account.openingBalancePesewas, 0);
-  assert.equal(savings.account.balancePesewas, null);
-  assert.equal(savings.account.ledgerConnected, false);
+  assert.equal(savings.account.balancePesewas, 0);
+  assert.equal(savings.account.ledgerConnected, true);
   assert.equal(savings.notifications.email, "captured");
   assert.equal(savings.notifications.sms, "captured");
   const mail = emailOutbox.all().find((m) => m.template === "accountOpened");
@@ -337,7 +338,7 @@ test("accounts open at zero, with unique numbers, idempotency and immutable fina
   assert.equal((await clients.admin.patch(`/api/v1/accounts/${state.susu.id}/status`, { status: "active", reason: "Reopen" })).body.error.code, "INVALID_STATUS_TRANSITION");
   assert.equal((await clients.officer.patch(`/api/v1/accounts/${state.savings.id}/status`, { status: "dormant", reason: "x" })).status, 403);
   const summary = await clients.officer.get(`/api/v1/accounts/${state.savings.id}/summary`);
-  assert.equal(summary.body.data.transactions.connected, false);
+  assert.equal(summary.body.data.transactions.connected, true);
   assert.equal(summary.body.data.balance.openingBalancePesewas, 0);
 
   const archive = await clients.admin.patch(`/api/v1/customers/${state.a.id}/status`, { status: "archived", reason: "Test" });
@@ -384,7 +385,7 @@ test("customers see only their own linked record and accounts", async () => {
   assert.ok(!("portalUserId" in me.body.data.customer) && !("registeredBy" in me.body.data.customer));
   const accounts = await clients.cust1.get("/api/v1/customer/accounts");
   assert.deepEqual(accounts.body.data.accounts.map((a) => a.id).sort(), [state.savings.id, state.susu.id].sort());
-  assert.ok(accounts.body.data.accounts.every((a) => a.openingBalancePesewas === 0 && a.ledgerConnected === false && !("createdBy" in a)));
+  assert.ok(accounts.body.data.accounts.every((a) => a.balancePesewas === 0 && a.ledgerConnected === true && !("createdBy" in a)));
   assert.equal((await clients.cust1.get(`/api/v1/customer/accounts/${state.savings.id}`)).status, 200);
   assert.equal((await clients.cust1.get(`/api/v1/customers/${state.a.id}`)).status, 403);
   assert.equal((await clients.cust1.get(`/api/v1/accounts/${state.savings.id}`)).status, 403);

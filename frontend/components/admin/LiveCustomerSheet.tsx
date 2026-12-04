@@ -308,7 +308,7 @@ export function LiveCustomerSheet({
                   ))}
                 </ul>
               )}
-              {role !== "collector" && <p className="mt-3 text-xs text-muted-foreground">Balances and transactions are not connected yet. New accounts open at GHS 0.00.</p>}
+              {role !== "collector" && <p className="mt-3 text-xs text-muted-foreground">Balances come from approved ledger postings; pending collections never change them.</p>}
             </SectionCard>
 
             {loaded.portalUser !== undefined && (
