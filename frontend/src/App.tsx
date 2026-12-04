@@ -69,6 +69,8 @@ const liveAssignments: PageLoader = async () => (await import("./pages/admin/Liv
 const liveTransactions: PageLoader = async () => (await import("./pages/admin/LiveTransactionsPage")).LiveTransactionsPage
 const liveReceipts: PageLoader = async () => (await import("./pages/admin/LiveTransactionsPage")).LiveReceiptsPage
 const liveLoans: PageLoader = async () => (await import("./pages/admin/LiveLoansPage")).LiveLoansPage
+const liveReconciliation: PageLoader = async () => (await import("./pages/admin/LiveReconciliationPages")).LiveReconciliationPage
+const liveExceptions: PageLoader = async () => (await import("./pages/admin/LiveReconciliationPages")).LiveExceptionsPage
 const customerFinance = (name: "LiveCustomerTransactionsPage" | "LiveVerifyTransactionPage" | "LiveCustomerReceiptsPage" | "LiveStatementsPage" | "LiveMyLoansPage" | "LiveCustomerRepaymentsPage"): PageLoader => async () =>
   (await import("./pages/customer/LiveCustomerFinancePages"))[name]
 
@@ -137,8 +139,8 @@ const router = createBrowserRouter([
               { path: "assignments", lazy: liveOr(liveAssignments, async () => (await import("./pages/admin/AssignmentsPage")).AssignmentsPage) },
               { path: "transactions", lazy: liveOr(liveTransactions, async () => (await import("./pages/admin/TransactionsPage")).TransactionsPage) },
               { path: "approvals", lazy: liveOr(async () => (await import("./pages/admin/LiveTransactionsPage")).LiveApprovalsPage, async () => (await import("./pages/admin/ApprovalsPage")).ApprovalsPage) },
-              { path: "reconciliation", lazy: banking(async () => (await import("./pages/admin/ReconciliationPage")).ReconciliationPage) },
-              { path: "exceptions", lazy: banking(async () => (await import("./pages/admin/ExceptionsPage")).ExceptionsPage) },
+              { path: "reconciliation", lazy: liveOr(liveReconciliation, async () => (await import("./pages/admin/ReconciliationPage")).ReconciliationPage) },
+              { path: "exceptions", lazy: liveOr(liveExceptions, async () => (await import("./pages/admin/ExceptionsPage")).ExceptionsPage) },
               { path: "reports", lazy: banking(async () => (await import("./pages/admin/ReportsPage")).ReportsPage) },
               { path: "audit-logs", lazy: liveOr(async () => (await import("./pages/admin/SecurityEventsPage")).SecurityEventsPage, async () => (await import("./pages/admin/AuditLogsPage")).AuditLogsPage) },
               { path: "notifications", lazy: banking(async () => (await import("./pages/admin/NotificationsPage")).NotificationsPage) },
@@ -168,8 +170,8 @@ const router = createBrowserRouter([
               { path: "repayments", lazy: liveOr(async () => (await import("./pages/admin/LiveLoansPage")).LiveLoanRepaymentsPage, async () => (await import("./pages/officer/LoanRepaymentsPage")).LoanRepaymentsPage) },
               { path: "collectors", lazy: liveOr(liveCollectors, async () => (await import("./pages/officer/CollectorMonitoringPage")).CollectorMonitoringPage) },
               { path: "assignments", lazy: liveOr(liveAssignments, async () => (await import("./pages/officer/FieldAssignmentsPage")).FieldAssignmentsPage) },
-              { path: "reconciliation", lazy: banking(async () => (await import("./pages/officer/CollectionReconciliationPage")).CollectionReconciliationPage) },
-              { path: "exceptions", lazy: banking(async () => (await import("./pages/officer/OfficerExceptionsPage")).OfficerExceptionsPage) },
+              { path: "reconciliation", lazy: liveOr(liveReconciliation, async () => (await import("./pages/officer/CollectionReconciliationPage")).CollectionReconciliationPage) },
+              { path: "exceptions", lazy: liveOr(liveExceptions, async () => (await import("./pages/officer/OfficerExceptionsPage")).OfficerExceptionsPage) },
               { path: "receipts", lazy: liveOr(liveReceipts, async () => (await import("./pages/officer/ReceiptsPage")).ReceiptsPage) },
               { path: "reports", lazy: banking(async () => (await import("./pages/officer/OfficerReportsPage")).OfficerReportsPage) },
               { path: "notifications", lazy: banking(async () => (await import("./pages/officer/OfficerNotificationsPage")).OfficerNotificationsPage) },

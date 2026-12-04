@@ -54,6 +54,19 @@ export const queryKeys = {
     mine: (params: Record<string, unknown>) => ["loans", "mine", params] as const,
     mineDetail: (id: string) => ["loans", "mine-detail", id] as const,
   },
+  /** Daily cash declarations and reconciliation (Phase 9E): operational, never balances. */
+  reconciliation: {
+    all: ["reconciliation"] as const,
+    list: (params: Record<string, unknown>) => ["reconciliation", "list", params] as const,
+    detail: (id: string) => ["reconciliation", "detail", id] as const,
+    summary: ["reconciliation", "summary"] as const,
+    preview: (date: string) => ["reconciliation", "preview", date] as const,
+  },
+  exceptions: {
+    all: ["exceptions"] as const,
+    list: (params: Record<string, unknown>) => ["exceptions", "list", params] as const,
+    detail: (id: string) => ["exceptions", "detail", id] as const,
+  },
   self: {
     customer: ["self", "customer"] as const,
     accounts: ["self", "accounts"] as const,

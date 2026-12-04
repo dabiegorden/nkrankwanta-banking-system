@@ -10,6 +10,7 @@ import { listEntityEvents, recordBankingEvent } from "./banking-audit.service.js
 import { deliverIntents, recordIntents } from "./banking-notification.service.js";
 import { accraDate, conflict, ctxOf, escapeLike, isStaff, notFound, userName } from "./field-operations.service.js";
 import { accountBalance, journalOf, TYPE_LABELS } from "./ledger.service.js";
+import { reversalFollowUp } from "./exception.service.js";
 import { applyLoanApproval, loanReviewContext, planLoanApproval, revertDisbursementRequest } from "./loan.service.js";
 
 /**
@@ -419,6 +420,8 @@ export async function approveTransaction(id, { notes }, context) {
       if (reversal) {
         await tx.update(t).set({ status: "reversed" }).where(eq(t.id, original.id));
         await audit("reversal.approve", "bank_transaction", original.id, { reference: original.reference, reversalReference: row.reference, journal: journal.reference });
+        // Phase 9E: a reversal after a completed reconciliation opens a follow-up exception (the result is not rewritten).
+        await reversalFollowUp(tx, original, row, actor, correlationId);
         eventKeys = await decisionIntents(tx, row, "reversed", { originalReference: original.reference });
       } else {
         const loanEffects = loanPlan ? await applyLoanApproval(tx, row, loanPlan, { actor, now, correlationId }) : {};

@@ -4,6 +4,7 @@ import { AlertTriangle, Banknote, BadgeCheck, BookUser, CalendarClock, Clipboard
 
 import { PageHeader } from "@/components/dashboard/PageHeader"
 import { SectionCard } from "@/components/dashboard/SectionCard"
+import { ReconciliationStats } from "@/components/dashboard/ReconciliationStats"
 import { StatCard, StatGrid } from "@/components/dashboard/StatCard"
 import { StatusBadge } from "@/components/dashboard/StatusBadge"
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -88,6 +89,7 @@ export function LiveOperationsDashboardPage() {
             <StatCard icon={WalletCards} accent="violet" label="Loans outstanding" value={formatGhs(s.loans.outstandingPesewas)} hint={`${s.loans.active} active · ${formatGhs(s.loans.outstandingPrincipalPesewas)} principal`} />
             <StatCard icon={AlertTriangle} accent="warning" label="Loan arrears" value={formatGhs(s.loans.arrearsPesewas)} hint={`${s.loans.overdueLoans} loans · ${s.loans.pendingRepayments} repayments awaiting verification`} />
           </StatGrid>
+          <ReconciliationStats />
           <p role="note" className="flex items-start gap-2 rounded-md border border-border bg-elevated px-3 py-2 text-sm text-subtle-foreground">
             <Landmark aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
             {s.message}

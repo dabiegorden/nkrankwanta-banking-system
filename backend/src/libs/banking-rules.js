@@ -124,3 +124,57 @@ export const SUBMISSION_ID = /^[A-Za-z0-9-]{8,64}$/;
 export const REPORTING_TIME_ZONE = "Africa/Accra";
 /** Today's business date (YYYY-MM-DD) in Africa/Accra. */
 export const accraToday = (now = new Date()) => new Intl.DateTimeFormat("en-CA", { timeZone: REPORTING_TIME_ZONE }).format(now);
+
+/* -------------------------------------------------------- reconciliation -- */
+/*
+ * Phase 9E daily cash declarations and exceptions. Database triggers mirror
+ * these transitions (drizzle/0012_reconciliation_exceptions.sql).
+ * Reconciliation is operational: it never approves, posts or edits a
+ * transaction and never changes a balance.
+ */
+export const RECONCILIATION_STATUSES = Object.freeze(["submitted", "under_review", "matched", "discrepancy", "escalated", "resolved"]);
+export const RECONCILIATION_TRANSITIONS = Object.freeze({
+  submitted: ["under_review"],
+  under_review: ["matched", "discrepancy"],
+  discrepancy: ["resolved", "escalated"],
+  escalated: ["resolved"],
+  matched: [],
+  resolved: [],
+});
+export const canTransitionBatch = (from, to) => RECONCILIATION_TRANSITIONS[from]?.includes(to) ?? false;
+/** Statuses that still need a reviewer's attention. */
+export const OPEN_BATCH_STATUSES = Object.freeze(["submitted", "under_review", "discrepancy", "escalated"]);
+
+export const EXCEPTION_CATEGORIES = Object.freeze([
+  "reconciliation_discrepancy",
+  "cash_shortage",
+  "cash_excess",
+  "missing_declaration",
+  "failed_submission",
+  "duplicate_suspected",
+  "transaction_verification",
+  "unresolved_correction",
+  "reversal_discrepancy",
+  "field_assignment",
+  "loan_processing",
+  "repayment_discrepancy",
+  "other",
+]);
+/** Categories about money: they resolve only with a supported financial explanation. */
+export const FINANCIAL_EXCEPTION_CATEGORIES = Object.freeze(["reconciliation_discrepancy", "cash_shortage", "cash_excess", "missing_declaration", "unresolved_correction", "reversal_discrepancy", "repayment_discrepancy", "duplicate_suspected"]);
+export const EXCEPTION_SEVERITIES = Object.freeze(["low", "medium", "high", "critical"]);
+export const EXCEPTION_STATUSES = Object.freeze(["open", "investigating", "escalated", "resolved"]);
+export const EXCEPTION_TRANSITIONS = Object.freeze({
+  open: ["investigating", "escalated", "resolved"],
+  investigating: ["escalated", "resolved"],
+  escalated: ["resolved"],
+  resolved: [],
+});
+export const canTransitionException = (from, to) => EXCEPTION_TRANSITIONS[from]?.includes(to) ?? false;
+export const RESOLUTION_OUTCOMES = Object.freeze(["explained_supported", "cash_counted_confirmed", "cash_returned_documented", "correction_completed", "record_error_no_financial_impact", "not_an_issue"]);
+
+/** Severity of a cash difference (absolute pesewas): GHS 1,000 is high, GHS 10,000 critical. */
+export const discrepancySeverity = (pesewas) => {
+  const abs = Math.abs(pesewas);
+  return abs >= 1_000_000 ? "critical" : abs >= 100_000 ? "high" : abs > 0 ? "medium" : "low";
+};

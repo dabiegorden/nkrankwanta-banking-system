@@ -527,9 +527,8 @@ export const bankingNotificationIntent = pgTable(
   {
     id: uuid("id").primaryKey().defaultRandom(),
     eventKey: text("event_key").notNull(),
-    transactionId: uuid("transaction_id")
-      .notNull()
-      .references(() => bankTransaction.id, { onDelete: "restrict" }),
+    /** Null for Phase 9E reconciliation and exception notices (no single transaction). */
+    transactionId: uuid("transaction_id").references(() => bankTransaction.id, { onDelete: "restrict" }),
     recipient: text("recipient").notNull(),
     template: text("template").notNull(),
     payload: jsonb("payload").notNull().default({}),
@@ -542,7 +541,7 @@ export const bankingNotificationIntent = pgTable(
   (t) => [
     uniqueIndex("banking_notification_event_uq").on(t.eventKey),
     index("banking_notification_status_idx").on(t.status, t.createdAt),
-    check("banking_notification_recipient_check", sql`${t.recipient} in ('customer', 'collector')`),
+    check("banking_notification_recipient_check", sql`${t.recipient} in ('customer', 'collector', 'staff')`),
     check("banking_notification_status_check", sql`${t.status} in ('pending', 'processing', 'delivered', 'failed')`),
   ],
 );
@@ -677,5 +676,193 @@ export const loanRepaymentAllocation = pgTable(
     index("loan_allocation_loan_idx").on(t.loanId),
     index("loan_allocation_installment_idx").on(t.installmentId),
     check("loan_allocation_amounts_check", sql`${t.principalPesewas} >= 0 and ${t.interestPesewas} >= 0 and ${t.principalPesewas} + ${t.interestPesewas} > 0`),
+  ],
+);
+
+/* ------------------------------------------------------- reconciliation -- */
+/*
+ * Phase 9E daily cash declarations and reconciliation (operational records,
+ * not ledger entries). A batch is a Collector's declaration of physical cash
+ * for one Africa/Accra collection date; its members point at canonical
+ * bank_transaction rows (never copies). Reconciliation never approves,
+ * posts, edits or reverses a transaction. Values mirror src/libs/banking-rules.js;
+ * triggers in drizzle/0012 keep declarations, membership and notes append-only.
+ */
+export const reconciliationReferenceSeq = pgSequence("reconciliation_batch_reference_seq", { startWith: 1 });
+export const exceptionReferenceSeq = pgSequence("operational_exception_reference_seq", { startWith: 1 });
+
+export const reconciliationBatch = pgTable(
+  "reconciliation_batch",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    reference: text("reference")
+      .notNull()
+      .default(sql`('REC-' || lpad(nextval('reconciliation_batch_reference_seq')::text, 6, '0'))`),
+    collectorId: text("collector_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "restrict" }),
+    /** Africa/Accra date the cash was collected (the collections' collected_at). */
+    reportingDate: date("reporting_date").notNull(),
+    declaredPesewas: bigint("declared_pesewas", { mode: "number" }).notNull(),
+    currency: text("currency").notNull().default("GHS"),
+    declarationNotes: text("declaration_notes").notNull().default(""),
+    /** Collector-reported count of device-only (unsynchronized) records at declaration. */
+    unsyncedReported: integer("unsynced_reported").notNull().default(0),
+    submittedAt: timestamp("submitted_at", { withTimezone: true }).notNull().defaultNow(),
+    status: text("status").notNull().default("submitted"),
+    assignedReviewerId: text("assigned_reviewer_id").references(() => user.id, { onDelete: "restrict" }),
+    assignedReviewerAt: timestamp("assigned_reviewer_at", { withTimezone: true }),
+    assignedReviewerBy: text("assigned_reviewer_by").references(() => user.id, { onDelete: "restrict" }),
+    /** Physical cash independently counted by the reviewing Bank Officer. */
+    countedPesewas: bigint("counted_pesewas", { mode: "number" }),
+    /** Independently confirmed cash returned to customers (documented nonposting outcome). */
+    returnedPesewas: bigint("returned_pesewas", { mode: "number" }).notNull().default(0),
+    reviewedBy: text("reviewed_by").references(() => user.id, { onDelete: "restrict" }),
+    reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+    reviewDecision: text("review_decision"),
+    /** Internal: never shown to customers. */
+    reviewNotes: text("review_notes"),
+    clientSubmissionId: text("client_submission_id").notNull(),
+    requestFingerprint: text("request_fingerprint").notNull(),
+    ...timestamps,
+  },
+  (t) => [
+    uniqueIndex("reconciliation_batch_reference_uq").on(t.reference),
+    uniqueIndex("reconciliation_batch_submission_uq").on(t.collectorId, t.clientSubmissionId),
+    // One open declaration per Collector and date; later ones only after a decision.
+    uniqueIndex("reconciliation_batch_open_uq").on(t.collectorId, t.reportingDate).where(sql`${t.status} in ('submitted', 'under_review')`),
+    index("reconciliation_batch_status_idx").on(t.status, t.submittedAt),
+    index("reconciliation_batch_collector_idx").on(t.collectorId, t.reportingDate),
+    index("reconciliation_batch_reviewer_idx").on(t.assignedReviewerId, t.status),
+    check("reconciliation_batch_status_check", sql`${t.status} in ('submitted', 'under_review', 'matched', 'discrepancy', 'escalated', 'resolved')`),
+    check("reconciliation_batch_declared_check", sql`${t.declaredPesewas} >= 0 and ${t.declaredPesewas} <= 100000000`),
+    check("reconciliation_batch_counted_check", sql`${t.countedPesewas} is null or ${t.countedPesewas} >= 0`),
+    check("reconciliation_batch_returned_check", sql`${t.returnedPesewas} >= 0`),
+    check("reconciliation_batch_currency_check", sql`${t.currency} = 'GHS'`),
+    check("reconciliation_batch_unsynced_check", sql`${t.unsyncedReported} between 0 and 500`),
+    check("reconciliation_batch_reviewer_check", sql`${t.assignedReviewerId} is null or ${t.assignedReviewerId} <> ${t.collectorId}`),
+    check("reconciliation_batch_maker_checker", sql`${t.reviewedBy} is null or ${t.reviewedBy} <> ${t.collectorId}`),
+    check("reconciliation_batch_decision_check", sql`${t.reviewDecision} is null or ${t.reviewDecision} in ('matched', 'discrepancy', 'resolved', 'escalated')`),
+    check("reconciliation_batch_review_check", sql`${t.status} in ('submitted', 'under_review') or (${t.reviewedBy} is not null and ${t.countedPesewas} is not null)`),
+  ],
+);
+
+/** Explicit, immutable membership of a declaration. `cashReceiptId` is the root of a correction chain. */
+export const reconciliationBatchItem = pgTable(
+  "reconciliation_batch_item",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    batchId: uuid("batch_id")
+      .notNull()
+      .references(() => reconciliationBatch.id, { onDelete: "restrict" }),
+    transactionId: uuid("transaction_id")
+      .notNull()
+      .references(() => bankTransaction.id, { onDelete: "restrict" }),
+    /** The original collection of a correction chain: one physical cash receipt is declared once. */
+    cashReceiptId: uuid("cash_receipt_id")
+      .notNull()
+      .references(() => bankTransaction.id, { onDelete: "restrict" }),
+    amountPesewas: bigint("amount_pesewas", { mode: "number" }).notNull(),
+    statusAtDeclaration: text("status_at_declaration").notNull(),
+    collectionMethod: text("collection_method").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("reconciliation_item_transaction_uq").on(t.transactionId),
+    uniqueIndex("reconciliation_item_cash_receipt_uq").on(t.cashReceiptId),
+    index("reconciliation_item_batch_idx").on(t.batchId),
+    check("reconciliation_item_amount_check", sql`${t.amountPesewas} > 0`),
+    check("reconciliation_item_method_check", sql`${t.collectionMethod} = 'cash'`),
+    check("reconciliation_item_status_check", sql`${t.statusAtDeclaration} in ('pending_verification', 'approved', 'rejected', 'reversed')`),
+  ],
+);
+
+/* ------------------------------------------------------------ exceptions -- */
+
+export const operationalException = pgTable(
+  "operational_exception",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    reference: text("reference")
+      .notNull()
+      .default(sql`('EXC-' || lpad(nextval('operational_exception_reference_seq')::text, 6, '0'))`),
+    category: text("category").notNull(),
+    severity: text("severity").notNull().default("medium"),
+    status: text("status").notNull().default("open"),
+    title: text("title").notNull(),
+    /** Internal: staff only. */
+    description: text("description").notNull(),
+    /** Signed: negative is a cash shortage, positive an excess. */
+    discrepancyPesewas: bigint("discrepancy_pesewas", { mode: "number" }),
+    batchId: uuid("batch_id").references(() => reconciliationBatch.id, { onDelete: "restrict" }),
+    transactionId: uuid("transaction_id").references(() => bankTransaction.id, { onDelete: "restrict" }),
+    loanId: uuid("loan_id").references(() => loan.id, { onDelete: "restrict" }),
+    assignmentId: uuid("assignment_id").references(() => fieldAssignment.id, { onDelete: "restrict" }),
+    accountId: uuid("account_id").references(() => bankAccount.id, { onDelete: "restrict" }),
+    reportedBy: text("reported_by")
+      .notNull()
+      .references(() => user.id, { onDelete: "restrict" }),
+    assignedTo: text("assigned_to").references(() => user.id, { onDelete: "restrict" }),
+    assignedAt: timestamp("assigned_at", { withTimezone: true }),
+    escalatedAt: timestamp("escalated_at", { withTimezone: true }),
+    resolvedBy: text("resolved_by").references(() => user.id, { onDelete: "restrict" }),
+    resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+    resolutionOutcome: text("resolution_outcome"),
+    resolutionNotes: text("resolution_notes"),
+    /** Deduplicates automatic exceptions: one unresolved exception per detected issue. */
+    autoKey: text("auto_key"),
+    requestKey: text("request_key"),
+    ...timestamps,
+  },
+  (t) => [
+    uniqueIndex("operational_exception_reference_uq").on(t.reference),
+    uniqueIndex("operational_exception_auto_open_uq").on(t.autoKey).where(sql`${t.status} <> 'resolved'`),
+    uniqueIndex("operational_exception_request_uq").on(t.reportedBy, t.requestKey),
+    index("operational_exception_status_idx").on(t.status, t.createdAt),
+    index("operational_exception_assignee_idx").on(t.assignedTo, t.status),
+    index("operational_exception_batch_idx").on(t.batchId),
+    index("operational_exception_transaction_idx").on(t.transactionId),
+    check(
+      "operational_exception_category_check",
+      sql`${t.category} in ('reconciliation_discrepancy', 'cash_shortage', 'cash_excess', 'missing_declaration', 'failed_submission', 'duplicate_suspected', 'transaction_verification', 'unresolved_correction', 'reversal_discrepancy', 'field_assignment', 'loan_processing', 'repayment_discrepancy', 'other')`,
+    ),
+    check("operational_exception_severity_check", sql`${t.severity} in ('low', 'medium', 'high', 'critical')`),
+    check("operational_exception_status_check", sql`${t.status} in ('open', 'investigating', 'escalated', 'resolved')`),
+    check("operational_exception_title_check", sql`length(trim(${t.title})) between 5 and 120`),
+    check("operational_exception_description_check", sql`length(trim(${t.description})) between 10 and 2000`),
+    check(
+      "operational_exception_resolved_check",
+      sql`(${t.status} = 'resolved') = (${t.resolvedBy} is not null and ${t.resolvedAt} is not null and ${t.resolutionOutcome} is not null and length(trim(coalesce(${t.resolutionNotes}, ''))) >= 20)`,
+    ),
+    check(
+      "operational_exception_outcome_check",
+      sql`${t.resolutionOutcome} is null or ${t.resolutionOutcome} in ('explained_supported', 'cash_counted_confirmed', 'cash_returned_documented', 'correction_completed', 'record_error_no_financial_impact', 'not_an_issue')`,
+    ),
+  ],
+);
+
+/** Append-only investigation history: notes, clarifications, assignment, escalation, resolution. */
+export const exceptionNote = pgTable(
+  "exception_note",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    exceptionId: uuid("exception_id")
+      .notNull()
+      .references(() => operationalException.id, { onDelete: "restrict" }),
+    authorId: text("author_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "restrict" }),
+    authorRole: text("author_role").notNull(),
+    kind: text("kind").notNull(),
+    /** "collector": visible to the Collector whose batch the exception concerns. */
+    visibility: text("visibility").notNull().default("internal"),
+    body: text("body").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("exception_note_exception_idx").on(t.exceptionId, t.createdAt),
+    check("exception_note_kind_check", sql`${t.kind} in ('created', 'note', 'clarification_request', 'clarification_response', 'assignment', 'escalation', 'resolution')`),
+    check("exception_note_visibility_check", sql`${t.visibility} in ('internal', 'collector')`),
+    check("exception_note_body_check", sql`length(trim(${t.body})) between 3 and 2000`),
   ],
 );

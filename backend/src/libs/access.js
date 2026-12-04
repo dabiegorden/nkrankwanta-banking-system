@@ -68,4 +68,11 @@ export const ENFORCED_PERMISSIONS = Object.freeze([
   { id: "loans.disbursement_request", label: "Request a loan disbursement (needs independent Bank Officer verification)", roles: ["administrator", "bank_officer"] },
   { id: "loans.repayable", label: "See minimal active-loan details for allocated customers to record repayments", roles: ["collector"] },
   { id: "customer.loans", label: "View own loans, schedules, approved repayments and receipts", roles: ["customer"] },
+  { id: "reconciliation.declare", label: "Declare own daily cash collections for reconciliation (server-calculated totals; no approval power)", roles: ["collector"] },
+  { id: "reconciliation.read", label: "View cash declarations and reconciliation outcomes (Collectors: own only, without internal notes)", roles: ["administrator", "bank_officer", "collector"] },
+  { id: "reconciliation.assign", label: "Assign an eligible Bank Officer to reconcile a declaration", roles: ["administrator"] },
+  { id: "reconciliation.review", label: "Count cash, match, flag, resolve (supported explanation only) or escalate declarations; never own; recent sign-in", roles: ["bank_officer"] },
+  { id: "exceptions.manage", label: "Report, assign, annotate and escalate operational exceptions", roles: ["administrator", "bank_officer"] },
+  { id: "exceptions.resolve", label: "Resolve an assigned exception once its underlying issue is settled (recent sign-in)", roles: ["bank_officer"] },
+  { id: "exceptions.clarify", label: "Answer clarification requests on own cash declarations", roles: ["collector"] },
 ]);

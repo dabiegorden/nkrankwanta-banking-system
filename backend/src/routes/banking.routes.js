@@ -124,6 +124,44 @@ import {
   repayableSchema,
   updateLoanSchema,
 } from "../services/loan.service.js";
+import {
+  getBatchById,
+  getBatches,
+  getDeclarationPreview,
+  getExceptionById,
+  getExceptions,
+  getReconciliationSummary,
+  postBatchAssign,
+  postBatchClaim,
+  postBatchEscalate,
+  postBatchFlag,
+  postBatchMatch,
+  postBatchResolve,
+  postDeclaration,
+  postException,
+  postExceptionAssign,
+  postExceptionEscalate,
+  postExceptionNote,
+  postExceptionResolve,
+} from "../controllers/reconciliation.controller.js";
+import {
+  batchAssignSchema,
+  batchEscalateSchema,
+  batchListSchema,
+  batchResolveSchema,
+  declarationSchema,
+  flagSchema,
+  matchSchema,
+  reportingDateSchema,
+} from "../services/reconciliation.service.js";
+import {
+  createExceptionSchema,
+  exceptionAssignSchema,
+  exceptionEscalateSchema,
+  exceptionListSchema,
+  exceptionNoteSchema,
+  exceptionResolveSchema,
+} from "../services/exception.service.js";
 import { approveSchema, assignReviewerSchema, rejectSchema, reversalSchema, transactionListSchema, verifyReferenceSchema } from "../services/transaction.service.js";
 import {
   assignmentListSchema,
@@ -267,6 +305,36 @@ router.post("/loans/:id/approve", reviewAction, idParams, body(loanApproveSchema
 router.post("/loans/:id/reject", reviewAction, idParams, body(loanRejectSchema), postLoanReject);
 router.post("/loans/:id/return", reviewAction, idParams, body(loanReturnSchema), postLoanReturn);
 router.post("/loans/:id/disbursement", disbursementAction, idParams, body(disbursementSchema), postLoanDisbursement);
+
+/*
+ * Phase 9E daily cash declarations, reconciliation and exceptions.
+ * Collectors declare and read their own batches; only a Bank Officer who is
+ * not the Collector reconciles (recent sign-in for decisions);
+ * Administrators assign reviewers and investigators. Reconciliation never
+ * approves, posts or edits a transaction.
+ */
+const staffOrOwn = protect("administrator", "bank_officer", "collector");
+const officeAction = [...protect("administrator", "bank_officer"), requireRecentAuth, adminActionLimiter];
+
+router.get("/reconciliation", staffOrOwn, validate(batchListSchema), getBatches);
+router.get("/reconciliation/summary", staffOrOwn, getReconciliationSummary);
+router.get("/reconciliation/declaration", protect("collector"), validate(reportingDateSchema), getDeclarationPreview);
+router.post("/reconciliation", fieldWork, body(declarationSchema), postDeclaration);
+router.get("/reconciliation/:id", staffOrOwn, idParams, getBatchById);
+router.post("/reconciliation/:id/assign-reviewer", adminAction, idParams, body(batchAssignSchema), postBatchAssign);
+router.post("/reconciliation/:id/claim", visitReview, idParams, postBatchClaim);
+router.post("/reconciliation/:id/match", reviewAction, idParams, body(matchSchema), postBatchMatch);
+router.post("/reconciliation/:id/flag", reviewAction, idParams, body(flagSchema), postBatchFlag);
+router.post("/reconciliation/:id/resolve", reviewAction, idParams, body(batchResolveSchema), postBatchResolve);
+router.post("/reconciliation/:id/escalate", reviewAction, idParams, body(batchEscalateSchema), postBatchEscalate);
+
+router.get("/exceptions", officeRead, validate(exceptionListSchema), getExceptions);
+router.post("/exceptions", officeAction, body(createExceptionSchema), postException);
+router.get("/exceptions/:id", officeRead, idParams, getExceptionById);
+router.post("/exceptions/:id/assign", officeAction, idParams, body(exceptionAssignSchema), postExceptionAssign);
+router.post("/exceptions/:id/note", [...staffOrOwn, fieldReviewLimiter], idParams, body(exceptionNoteSchema), postExceptionNote);
+router.post("/exceptions/:id/resolve", reviewAction, idParams, body(exceptionResolveSchema), postExceptionResolve);
+router.post("/exceptions/:id/escalate", officeAction, idParams, body(exceptionEscalateSchema), postExceptionEscalate);
 
 router.get("/customer/loans", customerOnly, validate(loanListSchema.omit({ queue: true, customerId: true })), getMyLoans);
 router.get("/customer/loans/:id", customerOnly, idParams, getMyLoan);

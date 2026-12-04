@@ -259,6 +259,41 @@ export const emailTemplates = {
     };
   },
 
+  /** Phase 9E Collector / reviewer notices about a daily cash declaration (no internal investigation details). */
+  reconciliationNotice: ({ name, event, reference, reportingDate, declared }) => {
+    const copy = {
+      submitted: ["recorded", "Your daily cash declaration was recorded and awaits independent reconciliation by a Bank Officer."],
+      assigned: ["assigned for review", "A daily cash declaration was assigned to you for independent reconciliation."],
+      matched: ["reconciled", "Your daily cash declaration was independently counted and reconciled."],
+      discrepancy: ["needs review", "A Bank Officer identified a difference on your daily cash declaration. You may be asked for clarification in the portal."],
+      clarification: ["clarification requested", "A Bank Officer asked for clarification on your daily cash declaration. Open your Daily Summary in the portal to respond."],
+      resolved: ["resolved", "The difference on your daily cash declaration was resolved with a documented explanation."],
+    }[event];
+    return {
+      subject: `${BRAND}: cash declaration ${reference} ${copy[0]}`,
+      ...layout({
+        heading: `Hello ${name}`,
+        intro: copy[1],
+        rows: [["Declaration", reference], ...(reportingDate ? [["Collection date", reportingDate]] : []), ...(declared ? [["Declared cash", declared]] : [])],
+        outro: "Operational reconciliation notice. It does not change any account balance.",
+      }),
+    };
+  },
+
+  /** Phase 9E staff notices about operational exceptions (titles only, never investigation notes). */
+  exceptionNotice: ({ name, event, reference, title }) => {
+    const copy = {
+      assigned: ["assigned to you", "An operational exception was assigned to you for investigation."],
+      escalated: ["escalated", "An operational exception was escalated and needs management attention."],
+      resolved: ["resolved", "An operational exception you reported was resolved."],
+      response: ["has a Collector response", "The Collector answered a clarification request on an exception you are investigating."],
+    }[event];
+    return {
+      subject: `${BRAND}: exception ${reference} ${copy[0]}`,
+      ...layout({ heading: `Hello ${name}`, intro: copy[1], rows: [["Exception", reference], ["Summary", title]], outro: "Sign in to the portal to review the full record." }),
+    };
+  },
+
   /** Collector notice of a verification decision on their collection, with permitted correction instructions. */
   collectionDecision: ({ name, event, reference, amount, reason, instructions }) => ({
     subject: `${BRAND}: collection ${reference} ${event === "approved" ? "approved" : event === "correction" ? "returned for correction" : "rejected"}`,

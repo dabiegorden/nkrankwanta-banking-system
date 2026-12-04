@@ -19,6 +19,7 @@ import {
 } from "lucide-react"
 
 import { AcknowledgmentDocument, AcknowledgmentPrintCopy } from "@/components/collector/AcknowledgmentDocument"
+import { CashDeclaration } from "@/components/collector/CashDeclaration"
 import { DetailList } from "@/components/dashboard/DetailList"
 import { DetailSheet } from "@/components/dashboard/DetailSheet"
 import { FormGrid, SelectField, TextareaField, TextField } from "@/components/dashboard/FormFields"
@@ -65,6 +66,7 @@ import {
 } from "@/src/services/field-operations.service"
 import { dueDay, loansService, LIVE_LOAN_STATUS } from "@/src/services/loans.service"
 import { queryKeys } from "@/src/services/query-keys"
+import { reconciliationService } from "@/src/services/reconciliation.service"
 import { useAuthStore } from "@/src/stores/authStore"
 import { isNetworkFailure, ownLiveQueue, unsynchronizedLiveCount, useLiveFieldQueueStore, type LiveQueuedRecord, type LiveQueueStatus } from "@/src/stores/liveFieldQueueStore"
 import type { CollectionMethod } from "@/src/types/banking.types"
@@ -125,6 +127,7 @@ export function LiveCollectorDashboardPage() {
   const today = accraToday()
   const summary = useQuery({ queryKey: queryKeys.field.daily({ date: today }), queryFn: () => unwrap(api.dailySummary({ date: today })) })
   const open = useQuery({ queryKey: queryKeys.field.assignments({ status: "open", pageSize: 8 }), queryFn: () => unwrap(api.listAssignments({ status: "open", pageSize: 8, sort: "scheduled" })) })
+  const reconciliation = useQuery({ queryKey: queryKeys.reconciliation.summary, queryFn: () => unwrap(reconciliationService.summary()) })
   const s = summary.data
   return (
     <>
@@ -157,6 +160,15 @@ export function LiveCollectorDashboardPage() {
           <StatCard icon={Hourglass} accent="info" label="Pending verification" value={formatGhs(s.pendingPesewas)} hint="Not yet credited" />
           <StatCard icon={TriangleAlert} accent="warning" label="Unsuccessful visits" value={s.unsuccessfulVisits} />
         </StatGrid>
+      )}
+      {reconciliation.data && (
+        <p role="note" className="rounded-md border border-border bg-elevated px-3 py-2 text-sm">
+          Cash declarations: {reconciliation.data.pendingReview} awaiting reconciliation · {reconciliation.data.discrepancy + reconciliation.data.escalated} with a difference · {reconciliation.data.matched + reconciliation.data.resolved} completed
+          {reconciliation.data.undeclaredPastCollections > 0 ? ` · ${reconciliation.data.undeclaredPastCollections} earlier cash collection(s) not yet declared` : ""}.{" "}
+          <Link to="/collector/daily-summary" className="underline underline-offset-4">
+            Open Daily Summary
+          </Link>
+        </p>
       )}
       <SectionCard
         title="Open assignments"
@@ -640,7 +652,7 @@ export function LiveDailySummaryPage() {
     <>
       <PageHeader
         title="Daily Summary"
-        description="Your field work for one business day (Africa/Accra). Submitted amounts are pending verification; approved figures and cash declarations arrive in later phases."
+        description="Your field work for one business day (Africa/Accra), and your daily cash declaration for independent reconciliation. Submitted amounts are pending until verified."
         actions={
           <>
             <Button variant="secondary" size="lg" disabled={!s?.collections.length} onClick={exportCsv}>
@@ -674,8 +686,9 @@ export function LiveDailySummaryPage() {
             <StatCard icon={Hourglass} accent="info" label="Pending verification" value={formatGhs(s.pendingPesewas)} hint={`Approved ${formatGhs(s.approvedPesewas)} · ${s.rejectedCollections} rejected`} />
           </StatGrid>
           <p role="note" className="rounded-md border border-info/35 bg-info/10 px-3 py-2 text-sm">
-            {s.message} Daily cash declarations and reconciliation are not available yet.
+            {s.message} The figures below use the date the bank received each record; the cash declaration uses the date the cash was collected.
           </p>
+          <CashDeclaration date={date} />
           <SectionCard title="Collections" description="Records received by the bank on this date.">
             {s.collections.length === 0 ? (
               <p className="text-sm text-muted-foreground">No collections were received on this date.</p>
