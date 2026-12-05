@@ -58,7 +58,8 @@ ${rowsHtml ? `<table role="presentation" cellpadding="0" cellspacing="0" style="
     .filter((line) => line !== undefined)
     .join("\n");
 
-  return { html, text };
+  // The intro doubles as the short in-app notification message (no greeting or rows).
+  return { html, text, intro };
 }
 
 const detailRows = ({ occurredAt, device, ipAddress }) => [
@@ -337,6 +338,20 @@ export const emailTemplates = {
         ],
         outro: "Academic prototype record under simplified demonstration loan terms. If you do not recognise this loan, contact the bank immediately.",
       }),
+    };
+  },
+
+  /** Phase 9F scheduled reminders: factual, non-threatening, no penalties or deadlines beyond the schedule. */
+  operationalReminder: ({ name, event, reference, dueDate, amount, reportingDate, count }) => {
+    const copy = {
+      upcoming_installment: [`loan ${reference} instalment due ${dueDate}`, `A reminder that an instalment of ${amount} on loan ${reference} is due on ${dueDate}. Repayments are recorded by your Collector or at the branch and apply only after independent verification.`],
+      overdue_installment: [`loan ${reference} instalment past due`, `Our records show ${amount} unpaid on the loan ${reference} instalment that was due on ${dueDate}. If you have already paid, please ignore this message or contact the bank with your receipt.`],
+      cash_declaration: [`cash declaration for ${reportingDate} outstanding`, `You recorded cash collections on ${reportingDate} that are not yet in a daily cash declaration. Open Daily Summary in the portal to declare them.`],
+      pending_reviews: [`${count} review item(s) awaiting you`, `You have ${count} item(s) assigned to you for independent review (transactions, loan applications or cash declarations). Open the portal to continue.`],
+    }[event];
+    return {
+      subject: `${BRAND}: ${copy[0]}`,
+      ...layout({ heading: `Hello ${name}`, intro: copy[1], rows: [], outro: "Automated reminder from the academic prototype. Never share your password or codes." }),
     };
   },
 

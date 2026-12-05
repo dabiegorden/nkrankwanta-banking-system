@@ -546,6 +546,122 @@ export const bankingNotificationIntent = pgTable(
   ],
 );
 
+/* ---------------------------------------------- Phase 9F notifications -- */
+/*
+ * In-app inbox: one row per recipient user and event (read state is per
+ * recipient). Rows are created inside the same database transaction as the
+ * intent; only read_at and archived_at may change afterwards (drizzle/0013).
+ */
+export const NOTIFICATION_CATEGORIES = Object.freeze(["customer", "account", "field", "transaction", "loan", "reconciliation", "exception", "reminder"]);
+
+export const userNotification = pgTable(
+  "user_notification",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    eventKey: text("event_key").notNull(),
+    recipientUserId: text("recipient_user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "restrict" }),
+    category: text("category").notNull(),
+    priority: text("priority").notNull().default("normal"),
+    title: text("title").notNull(),
+    message: text("message").notNull(),
+    entityType: text("entity_type"),
+    entityId: text("entity_id"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    readAt: timestamp("read_at", { withTimezone: true }),
+    archivedAt: timestamp("archived_at", { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex("user_notification_event_recipient_uq").on(t.eventKey, t.recipientUserId),
+    index("user_notification_inbox_idx").on(t.recipientUserId, t.createdAt),
+    index("user_notification_unread_idx").on(t.recipientUserId).where(sql`${t.readAt} is null and ${t.archivedAt} is null`),
+    check("user_notification_category_check", sql`${t.category} in ('customer', 'account', 'field', 'transaction', 'loan', 'reconciliation', 'exception', 'reminder')`),
+    check("user_notification_priority_check", sql`${t.priority} in ('low', 'normal', 'high')`),
+    check("user_notification_title_check", sql`length(${t.title}) between 1 and 160`),
+    check("user_notification_message_check", sql`length(${t.message}) between 1 and 600`),
+  ],
+);
+
+/**
+ * External delivery of one intent on one channel, separate from the in-app
+ * read state. "accepted" means the provider accepted the message, never that
+ * it reached the recipient. A processing lease (token + expiry) stops two
+ * workers from sending the same record.
+ */
+export const DELIVERY_STATUSES = Object.freeze(["pending", "processing", "accepted", "retry_scheduled", "failed", "unknown", "skipped"]);
+
+export const notificationDelivery = pgTable(
+  "notification_delivery",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    intentId: uuid("intent_id")
+      .notNull()
+      .references(() => bankingNotificationIntent.id, { onDelete: "restrict" }),
+    eventKey: text("event_key").notNull(),
+    channel: text("channel").notNull(),
+    /** Masked address or phone, filled in when the recipient is resolved. */
+    recipientRef: text("recipient_ref"),
+    status: text("status").notNull().default("pending"),
+    attempts: integer("attempts").notNull().default(0),
+    maxAttempts: integer("max_attempts").notNull().default(5),
+    nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true }).notNull().defaultNow(),
+    lastAttemptAt: timestamp("last_attempt_at", { withTimezone: true }),
+    leaseToken: uuid("lease_token"),
+    leaseExpiresAt: timestamp("lease_expires_at", { withTimezone: true }),
+    providerMessageId: text("provider_message_id"),
+    failureCategory: text("failure_category"),
+    /** Sanitised attempt history: [{ at, outcome, category }]. */
+    attemptLog: jsonb("attempt_log").notNull().default([]),
+    ...timestamps,
+  },
+  (t) => [
+    uniqueIndex("notification_delivery_event_channel_uq").on(t.eventKey, t.channel),
+    index("notification_delivery_due_idx").on(t.status, t.nextAttemptAt),
+    index("notification_delivery_created_idx").on(t.createdAt),
+    check("notification_delivery_channel_check", sql`${t.channel} in ('email', 'sms')`),
+    check("notification_delivery_status_check", sql`${t.status} in ('pending', 'processing', 'accepted', 'retry_scheduled', 'failed', 'unknown', 'skipped')`),
+    check("notification_delivery_attempts_check", sql`${t.attempts} >= 0 and ${t.maxAttempts} between 1 and 20`),
+    check("notification_delivery_lease_check", sql`(${t.status} = 'processing') = (${t.leaseToken} is not null and ${t.leaseExpiresAt} is not null)`),
+  ],
+);
+
+/** One row per generated reminder: the unique key (type/recipient/entity/period) prevents repeats across restarts and instances. */
+export const scheduledReminder = pgTable(
+  "scheduled_reminder",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    reminderKey: text("reminder_key").notNull(),
+    reminderType: text("reminder_type").notNull(),
+    recipientUserId: text("recipient_user_id").references(() => user.id, { onDelete: "restrict" }),
+    recipientCustomerId: uuid("recipient_customer_id").references(() => customer.id, { onDelete: "restrict" }),
+    entityType: text("entity_type").notNull(),
+    entityId: text("entity_id").notNull(),
+    period: text("period").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("scheduled_reminder_key_uq").on(t.reminderKey),
+    index("scheduled_reminder_type_idx").on(t.reminderType, t.createdAt),
+    check("scheduled_reminder_type_check", sql`${t.reminderType} in ('upcoming_installment', 'overdue_installment', 'cash_declaration', 'pending_reviews')`),
+    check("scheduled_reminder_recipient_check", sql`${t.recipientUserId} is not null or ${t.recipientCustomerId} is not null`),
+  ],
+);
+
+/** Administrator settings that the server actually enforces (src/services/settings.service.js). */
+export const systemSetting = pgTable(
+  "system_setting",
+  {
+    key: text("key").primaryKey(),
+    value: jsonb("value").notNull(),
+    updatedBy: text("updated_by")
+      .notNull()
+      .references(() => user.id, { onDelete: "restrict" }),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [check("system_setting_key_check", sql`${t.key} in ('reports', 'delivery', 'reminders')`)],
+);
+
 /* ------------------------------------------------------------------ loans -- */
 /*
  * Phase 9D loans. Values mirror src/libs/banking-rules.js; arithmetic lives

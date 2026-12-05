@@ -350,6 +350,7 @@ export async function registerCustomer(input, context) {
     template: "customerRegistered",
     data: { reference: row.reference },
     key: `customer-registered/${row.id}`,
+    entity: { type: "customer", id: row.id },
   });
   return { customer: row, duplicate: false, notifications };
 }
@@ -401,6 +402,7 @@ export async function changeCustomerStatus(id, { status, reason: why }, context)
         template: "bankingStatusChanged",
         data: { subject: "customer record", statusLabel: STATUS_LABELS[status] },
         key: `customer-status/${result.eventId}`,
+        entity: { type: "customer", id },
       })
     : { email: "not_sent", sms: "not_sent" };
   return { customer: await findScoped(id, context.actor), notifications };
@@ -576,6 +578,7 @@ export async function reviewKyc(id, { decision, notes }, context) {
     template: "kycDecision",
     data: { verified: decision === "verified" },
     key: `kyc-decision/${outcome}`,
+    entity: { type: "customer", id },
   });
   return { kyc: kycView(await loadKyc(id)), notifications };
 }

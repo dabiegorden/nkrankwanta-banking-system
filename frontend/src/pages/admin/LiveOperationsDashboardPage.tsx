@@ -3,6 +3,7 @@ import { Link } from "react-router"
 import { AlertTriangle, Banknote, BadgeCheck, BookUser, CalendarClock, ClipboardCheck, HandCoins, Hourglass, Landmark, MapPinned, RotateCw, TriangleAlert, Undo2, UserCheck, UserRoundX, WalletCards } from "lucide-react"
 
 import { PageHeader } from "@/components/dashboard/PageHeader"
+import { LiveLatestNotifications } from "@/components/dashboard/LiveNotifications"
 import { SectionCard } from "@/components/dashboard/SectionCard"
 import { ReconciliationStats } from "@/components/dashboard/ReconciliationStats"
 import { StatCard, StatGrid } from "@/components/dashboard/StatCard"
@@ -154,6 +155,7 @@ export function LiveOperationsDashboardPage() {
           )}
         </SectionCard>
       </div>
+      <LiveLatestNotifications />
     </>
   )
 }

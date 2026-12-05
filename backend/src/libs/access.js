@@ -75,4 +75,10 @@ export const ENFORCED_PERMISSIONS = Object.freeze([
   { id: "exceptions.manage", label: "Report, assign, annotate and escalate operational exceptions", roles: ["administrator", "bank_officer"] },
   { id: "exceptions.resolve", label: "Resolve an assigned exception once its underlying issue is settled (recent sign-in)", roles: ["bank_officer"] },
   { id: "exceptions.clarify", label: "Answer clarification requests on own cash declarations", roles: ["collector"] },
+  { id: "reports.institution", label: "Run institution-wide reports (transactions, customers, accounts, loans, collectors, reconciliation, exceptions) and export CSV", roles: ["administrator", "bank_officer"] },
+  { id: "reports.own", label: "Run own collection and cash reconciliation reports and export CSV", roles: ["collector"] },
+  { id: "notifications.own", label: "Read and mark own in-app notifications", roles: ROLES },
+  { id: "notifications.deliveries", label: "Review email and SMS delivery records and retry eligible failures (recent sign-in)", roles: ["administrator"] },
+  { id: "audit.read", label: "Review and export authentication and banking audit logs (read-only)", roles: ["administrator"] },
+  { id: "settings.manage", label: "Change enforced report, delivery and reminder settings (recent sign-in)", roles: ["administrator"] },
 ]);

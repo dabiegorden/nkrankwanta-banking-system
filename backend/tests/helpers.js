@@ -5,6 +5,28 @@ import { parse } from "dotenv";
 
 export const ORIGIN = "http://localhost:5173";
 
+const REQUEST_TIMEOUT_MS = 90_000;
+/** Hard limit for one test file (its own process under node --test); override with TEST_FILE_TIMEOUT_MS. */
+const FILE_TIMEOUT_MS = Number(process.env.TEST_FILE_TIMEOUT_MS) || 20 * 60_000;
+
+/**
+ * Watchdog: if a test file is still running after FILE_TIMEOUT_MS, print
+ * sanitised diagnostics (pool counters, never connection details) and end
+ * that file's process so a stalled database call cannot hold the suite for
+ * hours. Unref'd, so it never keeps a finished file alive.
+ */
+function startWatchdog() {
+  const started = Date.now();
+  setTimeout(async () => {
+    let stats = "unavailable";
+    try {
+      stats = JSON.stringify((await import("../src/config/db.js")).poolStats());
+    } catch { /* diagnostics only */ }
+    console.error(`[watchdog] ${process.argv[1]?.split(/[\/]/).pop()} exceeded ${Math.round((Date.now() - started) / 1000)} s; pool ${stats}. Terminating this test file.`);
+    process.exit(1);
+  }, FILE_TIMEOUT_MS).unref();
+}
+
 export const setBaseUrl = (url) => {
   Client.base = url;
 };
@@ -24,6 +46,8 @@ export class Client {
         ...headers,
       },
       body: body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body),
+      // A request that never answers fails the test instead of stalling the suite.
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
     const setCookies = res.headers.getSetCookie();
     for (const raw of setCookies) {
@@ -87,4 +111,5 @@ export function useTestDatabase() {
   if (!url) throw new Error("TEST_DATABASE_URL is not set: integration tests run only on a disposable Neon test branch (or with ALLOW_MAIN_DB_TESTS=true, explicitly).");
   if (url === file.DATABASE_URL) throw new Error("TEST_DATABASE_URL must name a test branch, not the main DATABASE_URL.");
   process.env.DATABASE_URL = url;
+  startWatchdog();
 }

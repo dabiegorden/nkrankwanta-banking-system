@@ -4,6 +4,7 @@ import {
   CalendarCheck,
   CirclePlus,
   ClipboardList,
+  FileBarChart,
   History,
   LayoutDashboard,
   ListChecks,
@@ -17,6 +18,7 @@ import {
 
 import { linkResolver, type PortalConfig } from "@/components/dashboard/portal"
 import { assignmentStatus, collectorCustomerIds, getIndex, unreadCount } from "@/lib/banking-selectors"
+import { IS_LIVE } from "@/src/services/app-mode"
 import { unsynchronizedCount, useOfflineQueueStore } from "@/src/stores/offlineQueueStore"
 import type { BankingDataset } from "@/src/types/banking.types"
 
@@ -68,6 +70,8 @@ export const COLLECTOR_PORTAL: PortalConfig = {
         },
         { title: "Receipts", to: "/collector/receipts", icon: ReceiptText },
         { title: "Daily Summary", to: "/collector/daily-summary", icon: CalendarCheck },
+        // Server-calculated reports of the Collector's own field work (live API only).
+        ...(IS_LIVE ? [{ title: "My Reports", to: "/collector/reports", icon: FileBarChart }] : []),
       ],
     },
     {

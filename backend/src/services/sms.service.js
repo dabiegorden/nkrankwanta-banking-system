@@ -12,6 +12,7 @@ const MAX_LENGTH = 459; // three concatenated GSM-7 segments
 
 const recentKeys = new Map();
 const captured = [];
+let failNextCapture = null;
 
 // Ghana mobile numbers: 0XXXXXXXXX locally, 233XXXXXXXXX internationally.
 // The subscriber part is 9 digits starting with 2 or 5.
@@ -61,6 +62,12 @@ export async function sendSms({ to, message, idempotencyKey }) {
   const body = message.trim().slice(0, MAX_LENGTH);
 
   if (config.sms.transport === "capture") {
+    if (failNextCapture) {
+      const reason = failNextCapture;
+      failNextCapture = null;
+      if (idempotencyKey) recentKeys.delete(idempotencyKey);
+      return { status: "failed", reason, ...(reason === "http_429" ? { retryAfterSeconds: 120 } : {}) };
+    }
     captured.push({ to: recipient, message: body, at: new Date() });
     return { status: "captured" };
   }
@@ -76,12 +83,14 @@ export async function sendSms({ to, message, idempotencyKey }) {
     if (!response.ok || payload?.status !== "success") {
       if (idempotencyKey) recentKeys.delete(idempotencyKey);
       console.warn(`[sms] send to ${maskPhone(recipient)} failed: HTTP ${response.status}`);
-      return { status: "failed", reason: `http_${response.status}` };
+      const retryAfter = Number(response.headers.get("retry-after"));
+      return { status: "failed", reason: `http_${response.status}`, ...(retryAfter > 0 ? { retryAfterSeconds: retryAfter } : {}) };
     }
     return { status: "sent" };
   } catch (error) {
     if (idempotencyKey) recentKeys.delete(idempotencyKey);
-    const reason = error?.name === "TimeoutError" ? "timeout" : "network_error";
+    // A refused or unresolved connection never reached Arkesel; anything else may have.
+    const reason = error?.name === "TimeoutError" ? "timeout" : ["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN"].includes(error?.cause?.code) ? "connect_failed" : "network_error";
     console.warn(`[sms] send to ${maskPhone(recipient)} failed: ${reason}`);
     return { status: "failed", reason };
   }
@@ -93,5 +102,10 @@ export const smsOutbox = {
   clear: () => {
     captured.length = 0;
     recentKeys.clear();
+    failNextCapture = null;
+  },
+  /** Makes the next captured send fail with a provider-style reason (e.g. "http_503", "http_401", "timeout"). */
+  failNext: (reason = "http_503") => {
+    failNextCapture = reason;
   },
 };

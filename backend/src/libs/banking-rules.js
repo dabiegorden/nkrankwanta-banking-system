@@ -178,3 +178,9 @@ export const discrepancySeverity = (pesewas) => {
   const abs = Math.abs(pesewas);
   return abs >= 1_000_000 ? "critical" : abs >= 100_000 ? "high" : abs > 0 ? "medium" : "low";
 };
+
+/** GHS display text from integer pesewas (display only; arithmetic stays in pesewas). */
+export const formatGhs = (pesewas) => `GHS ${(Number(pesewas) / 100).toLocaleString("en-GH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+/** Adds whole days to an ISO business date (YYYY-MM-DD). */
+export const addIsoDays = (isoDate, days) => new Date(Date.parse(`${isoDate}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);

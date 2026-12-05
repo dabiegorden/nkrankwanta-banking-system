@@ -458,6 +458,7 @@ export async function submitCollection(input, context) {
       data: { event: "repayment_submitted", loanReference: collection.loanReference, reference: collection.reference, amount: formatGhs(collection.amountPesewas) },
       sms: `NKB: ${formatGhs(collection.amountPesewas)} repayment on loan ${collection.loanReference} recorded, ref ${collection.reference}. Pending verification; your loan balance is unchanged until approved.`,
       key: `loan-repayment-submitted/${collection.id}`,
+      entity: { type: "transaction", id: collection.id },
     });
     return { collection, duplicate: false, notifications };
   }
@@ -466,6 +467,7 @@ export async function submitCollection(input, context) {
     data: { reference: collection.reference, amount: formatGhs(collection.amountPesewas), maskedAccount: collection.accountNumberMasked, collectedAt: formatAccraTime(new Date(collection.collectedAt)) },
     sms: `NKB: ${formatGhs(collection.amountPesewas)} collection recorded for account ending ${collection.accountNumberMasked.slice(-4)}, ref ${collection.reference}. Pending verification; not yet credited.`,
     key: `collection-submitted/${collection.id}`,
+    entity: { type: "transaction", id: collection.id },
   });
   return { collection, duplicate: false, notifications };
 }

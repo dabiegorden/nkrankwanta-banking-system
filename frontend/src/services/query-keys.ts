@@ -80,6 +80,19 @@ export const queryKeys = {
     devices: (id: string) => ["users", "devices", id] as const,
     collectors: ["users", "active-collectors"] as const,
   },
-  securityEvents: (params: Record<string, unknown>) => ["security-events", params] as const,
+  /** Reports, inbox, deliveries, audit and settings (Phase 9F). */
+  reports: {
+    all: ["reports"] as const,
+    catalogue: ["reports", "catalogue"] as const,
+    run: (id: string, params: Record<string, unknown>) => ["reports", "run", id, params] as const,
+  },
+  notifications: {
+    all: ["notifications"] as const,
+    unread: ["notifications", "unread"] as const,
+    list: (params: Record<string, unknown>) => ["notifications", "list", params] as const,
+  },
+  deliveries: (params: Record<string, unknown>) => ["deliveries", params] as const,
+  auditEvents: (params: Record<string, unknown>) => ["audit-events", params] as const,
+  settings: ["settings"] as const,
   permissions: ["permissions"] as const,
 }

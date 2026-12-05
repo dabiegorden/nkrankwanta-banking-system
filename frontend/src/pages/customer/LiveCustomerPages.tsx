@@ -4,6 +4,7 @@ import { Hourglass, Link2Off, ReceiptText, UserRound, WalletCards } from "lucide
 
 import { DetailList } from "@/components/dashboard/DetailList"
 import { LiveListStatus, LivePagination } from "@/components/dashboard/LiveListStatus"
+import { LiveLatestNotifications } from "@/components/dashboard/LiveNotifications"
 import { PageHeader } from "@/components/dashboard/PageHeader"
 import { SectionCard } from "@/components/dashboard/SectionCard"
 import { StatusBadge } from "@/components/dashboard/StatusBadge"
@@ -119,6 +120,7 @@ function Overview({ title, description, showRecord }: { title: string; descripti
             <AccountsList accounts={state.accounts} />
           </SectionCard>
           {showRecord && <RecentCollections />}
+          {showRecord && <LiveLatestNotifications />}
         </>
       )}
     </>

@@ -202,6 +202,7 @@ export async function openAccount(input, context) {
     data: { accountType: TYPE_LABELS[account.type], maskedNumber: maskTail(account.accountNumber) },
     sms: `NKB: A ${TYPE_LABELS[account.type]} account ending ${account.accountNumber.slice(-4)} was opened for you. Not expected? Contact the bank.`,
     key: `account-opened/${account.id}`,
+    entity: { type: "account", id: account.id },
   });
   return { account, duplicate: false, notifications };
 }
@@ -244,6 +245,7 @@ export async function changeAccountStatus(id, { status, reason }, context) {
     template: "bankingStatusChanged",
     data: { subject: `account ${maskTail(result.accountNumber)}`, statusLabel: STATUS_LABELS[status] },
     key: `account-status/${result.eventId}`,
+    entity: { type: "account", id },
   });
   return { account: await findScoped(id, context.actor), notifications };
 }

@@ -23,6 +23,7 @@ import { CashDeclaration } from "@/components/collector/CashDeclaration"
 import { DetailList } from "@/components/dashboard/DetailList"
 import { DetailSheet } from "@/components/dashboard/DetailSheet"
 import { FormGrid, SelectField, TextareaField, TextField } from "@/components/dashboard/FormFields"
+import { LiveLatestNotifications } from "@/components/dashboard/LiveNotifications"
 import { VisitDialog } from "@/components/dashboard/LiveAssignmentSheet"
 import { LiveAcknowledgment } from "@/components/dashboard/LiveCollectionSheet"
 import { LiveListStatus, LivePagination } from "@/components/dashboard/LiveListStatus"
@@ -199,6 +200,7 @@ export function LiveCollectorDashboardPage() {
           <p className="text-sm text-muted-foreground">{open.isLoading ? "Loading…" : "No open assignments. New visits appear here and are emailed to you."}</p>
         )}
       </SectionCard>
+      <LiveLatestNotifications />
     </>
   )
 }

@@ -15,7 +15,7 @@ process.env.TRUST_PROXY = "loopback";
 const { app } = await import("../src/server.js");
 const { db, closeDatabase } = await import("../src/config/db.js");
 const schema = await import("../src/models/index.js");
-const { eq, inArray, like, or } = await import("drizzle-orm");
+const { and, eq, inArray, like, or, sql } = await import("drizzle-orm");
 const { emailOutbox } = await import("../src/services/email.service.js");
 const { smsOutbox } = await import("../src/services/sms.service.js");
 const { createProvisionedUser } = await import("../src/services/provisioning.service.js");
@@ -118,18 +118,25 @@ before(async () => {
 });
 
 after(async () => {
-  const cids = [...customerIds];
-  if (cids.length) {
-    await db.delete(schema.bankAccount).where(inArray(schema.bankAccount.customerId, cids));
-    await db.delete(schema.kycDocument).where(inArray(schema.kycDocument.customerId, cids));
-    await db.delete(schema.customerKyc).where(inArray(schema.customerKyc.customerId, cids));
-    await db.delete(schema.customer).where(inArray(schema.customer.id, cids));
+  try {
+    const cids = [...customerIds];
+    if (cids.length) {
+      await db.delete(schema.bankAccount).where(inArray(schema.bankAccount.customerId, cids));
+      await db.delete(schema.kycDocument).where(inArray(schema.kycDocument.customerId, cids));
+      await db.delete(schema.customerKyc).where(inArray(schema.customerKyc.customerId, cids));
+      await db.delete(schema.customer).where(inArray(schema.customer.id, cids));
+    }
+    const userIds = Object.values(ids);
+    if (userIds.length) {
+      // Users who received in-app notifications keep them (append-only), so only their sessions are removed.
+      await db.delete(schema.session).where(inArray(schema.session.userId, userIds));
+      await db.delete(schema.user).where(and(inArray(schema.user.id, userIds), sql`not exists (select 1 from user_notification n where n.recipient_user_id = "user"."id")`));
+    }
+    await db.delete(schema.verification).where(like(schema.verification.identifier, `%${SUFFIX}@${DOMAIN}`));
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    await closeDatabase();
   }
-  const userIds = Object.values(ids);
-  if (userIds.length) await db.delete(schema.user).where(inArray(schema.user.id, userIds));
-  await db.delete(schema.verification).where(like(schema.verification.identifier, `%${SUFFIX}@${DOMAIN}`));
-  await new Promise((resolve) => server.close(resolve));
-  await closeDatabase();
 });
 
 test("unauthenticated, incomplete-2FA and wrong-role requests are refused", async () => {

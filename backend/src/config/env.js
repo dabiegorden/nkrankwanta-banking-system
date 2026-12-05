@@ -50,6 +50,17 @@ const schema = z.object({
   CLOUDINARY_CLOUD_NAME: z.string().optional(),
   CLOUDINARY_API_KEY: z.string().optional(),
   CLOUDINARY_API_SECRET: z.string().optional(),
+  // Phase 9F background work. Both are opt-in and never run under NODE_ENV=test.
+  NOTIFICATION_WORKER_ENABLED: bool(false),
+  NOTIFICATION_WORKER_INTERVAL_SECONDS: z.coerce.number().int().min(15).max(3600).default(60),
+  NOTIFICATION_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(10).default(5),
+  REMINDERS_ENABLED: bool(false),
+  REMINDER_INTERVAL_MINUTES: z.coerce.number().int().min(5).max(1440).default(60),
+  // Database safeguards: no query or open transaction may hang indefinitely.
+  DB_CONNECT_TIMEOUT_MS: z.coerce.number().int().min(1000).max(120000).default(15000),
+  DB_STATEMENT_TIMEOUT_MS: z.coerce.number().int().min(1000).max(600000).default(30000),
+  DB_IDLE_TX_TIMEOUT_MS: z.coerce.number().int().min(1000).max(600000).default(60000),
+  DB_QUERY_TIMEOUT_MS: z.coerce.number().int().min(1000).max(900000).default(60000),
 });
 
 const parsed = schema.safeParse(process.env);
@@ -98,6 +109,19 @@ export const config = Object.freeze({
     transport: env.NODE_ENV === "test" ? "capture" : env.SMS_ENABLED ? "arkesel" : "disabled",
   },
   loginAlertsEnabled: env.LOGIN_ALERTS_ENABLED,
+  workers: {
+    notificationsEnabled: env.NODE_ENV !== "test" && env.NOTIFICATION_WORKER_ENABLED,
+    notificationIntervalMs: env.NOTIFICATION_WORKER_INTERVAL_SECONDS * 1000,
+    maxAttempts: env.NOTIFICATION_MAX_ATTEMPTS,
+    remindersEnabled: env.NODE_ENV !== "test" && env.REMINDERS_ENABLED,
+    reminderIntervalMs: env.REMINDER_INTERVAL_MINUTES * 60_000,
+  },
+  database: {
+    connectTimeoutMs: env.DB_CONNECT_TIMEOUT_MS,
+    statementTimeoutMs: env.DB_STATEMENT_TIMEOUT_MS,
+    idleTransactionTimeoutMs: env.DB_IDLE_TX_TIMEOUT_MS,
+    queryTimeoutMs: env.DB_QUERY_TIMEOUT_MS,
+  },
   documents: {
     cloudName: env.CLOUDINARY_CLOUD_NAME,
     apiKey: env.CLOUDINARY_API_KEY,

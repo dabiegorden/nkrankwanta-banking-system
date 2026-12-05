@@ -48,9 +48,10 @@ export async function sendTemplatedEmail({ to, template, data, idempotencyKey })
 
   if (config.email.transport === "capture") {
     if (failNextCapture) {
+      const reason = failNextCapture === true ? "simulated_provider_error" : failNextCapture;
       failNextCapture = false;
       if (idempotencyKey) recentKeys.delete(idempotencyKey);
-      return { status: "failed", reason: "simulated_provider_error" };
+      return { status: "failed", reason };
     }
     captured.push({ to, template, subject: message.subject, text: message.text, data, at: new Date() });
     return { status: "captured" };
@@ -77,6 +78,9 @@ export async function sendTemplatedEmail({ to, template, data, idempotencyKey })
   }
 }
 
+/** Masked email for delivery records and logs. */
+export { maskEmail };
+
 /** Test-only view of captured messages (capture transport). */
 export const emailOutbox = {
   all: () => [...captured],
@@ -85,8 +89,8 @@ export const emailOutbox = {
     recentKeys.clear();
     failNextCapture = false;
   },
-  /** Makes the next captured send report a provider rejection. */
-  failNext: () => {
-    failNextCapture = true;
+  /** Makes the next captured send report a provider rejection (optionally a Resend error name, e.g. "validation_error", "timeout"). */
+  failNext: (reason = true) => {
+    failNextCapture = reason;
   },
 };

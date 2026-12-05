@@ -162,6 +162,10 @@ import {
   exceptionNoteSchema,
   exceptionResolveSchema,
 } from "../services/exception.service.js";
+import { getReport, getReportCatalogue } from "../controllers/reports.controller.js";
+import { getInbox, getUnreadCount, patchRead, postReadAll } from "../controllers/notifications.controller.js";
+import { reportParamsSchema, reportQuerySchema } from "../services/report.service.js";
+import { inboxListSchema } from "../services/notification-inbox.service.js";
 import { approveSchema, assignReviewerSchema, rejectSchema, reversalSchema, transactionListSchema, verifyReferenceSchema } from "../services/transaction.service.js";
 import {
   assignmentListSchema,
@@ -335,6 +339,20 @@ router.post("/exceptions/:id/assign", officeAction, idParams, body(exceptionAssi
 router.post("/exceptions/:id/note", [...staffOrOwn, fieldReviewLimiter], idParams, body(exceptionNoteSchema), postExceptionNote);
 router.post("/exceptions/:id/resolve", reviewAction, idParams, body(exceptionResolveSchema), postExceptionResolve);
 router.post("/exceptions/:id/escalate", officeAction, idParams, body(exceptionEscalateSchema), postExceptionEscalate);
+
+/*
+ * Phase 9F reports and personal notifications. Report scope (Collectors:
+ * own field work only; Customers: none) is enforced in report.service.
+ * Every user reads and marks only their own notifications.
+ */
+router.get("/reports", staffOrOwn, getReportCatalogue);
+router.get("/reports/:report", staffOrOwn, validate(reportParamsSchema, "params"), validate(reportQuerySchema), getReport);
+
+const anyUser = protect();
+router.get("/notifications", anyUser, validate(inboxListSchema), getInbox);
+router.get("/notifications/unread-count", anyUser, getUnreadCount);
+router.post("/notifications/read-all", anyUser, postReadAll);
+router.patch("/notifications/:id/read", anyUser, validate(z.object({ id: z.uuid() }).strict(), "params"), patchRead);
 
 router.get("/customer/loans", customerOnly, validate(loanListSchema.omit({ queue: true, customerId: true })), getMyLoans);
 router.get("/customer/loans/:id", customerOnly, idParams, getMyLoan);

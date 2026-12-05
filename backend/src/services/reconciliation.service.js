@@ -88,7 +88,7 @@ export const batchEscalateSchema = z.object({ reason: notesText(10) }).strict();
  * carries the cash) and anything whose correction chain is already in a
  * batch is excluded, so one physical receipt is declared once.
  */
-async function eligibleCollections(executor, collectorId, date) {
+export async function eligibleCollections(executor, collectorId, date) {
   const { rows } = await executor.execute(sql`
     with recursive up as (
       select x.id as tx_id, x.id, x.corrects_transaction_id

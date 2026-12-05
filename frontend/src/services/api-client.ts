@@ -86,6 +86,37 @@ export async function apiRequest<T>(
   return { ok: false, error }
 }
 
+/**
+ * Downloads a server-generated file (e.g. a CSV export) and hands it to the
+ * browser. Errors keep the API envelope so limits such as EXPORT_TOO_LARGE
+ * can be explained to the user.
+ */
+export async function apiDownload(path: string, query: Record<string, string | number | undefined>, fallbackName: string): Promise<ApiResult<{ fileName: string }>> {
+  const url = new URL(`${API_BASE_URL}/api/v1${path}`)
+  for (const [key, value] of Object.entries(query)) if (value !== undefined && value !== "") url.searchParams.set(key, String(value))
+  let response: Response
+  try {
+    response = await fetch(url, { credentials: "include", signal: AbortSignal.timeout(60_000) })
+  } catch {
+    return { ok: false, error: { status: 0, code: "NETWORK_ERROR", message: "The bank server could not be reached. Check your connection and try again." } }
+  }
+  if (!response.ok) {
+    const payload = (await response.json().catch(() => null)) as { error?: { code: string; message: string } } | null
+    if (response.status === 401) sessionFailureListener?.("UNAUTHENTICATED")
+    return { ok: false, error: { status: response.status, code: payload?.error?.code ?? "SERVICE_UNAVAILABLE", message: payload?.error?.message ?? "The export could not be generated." } }
+  }
+  const fileName = /filename="([^"]+)"/.exec(response.headers.get("Content-Disposition") ?? "")?.[1] ?? fallbackName
+  const href = URL.createObjectURL(await response.blob())
+  const link = document.createElement("a")
+  link.href = href
+  link.download = fileName
+  document.body.append(link)
+  link.click()
+  link.remove()
+  setTimeout(() => URL.revokeObjectURL(href), 1000)
+  return { ok: true, data: { fileName } }
+}
+
 /** Downloads a protected binary (e.g. a KYC image) with the session cookie. */
 export async function apiBlob(path: string): Promise<Blob | null> {
   try {

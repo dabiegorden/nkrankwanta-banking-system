@@ -419,6 +419,7 @@ async function noticeCollector(collectorId, assignment, event, reason, key) {
       reason,
     },
     key,
+    entity: { type: "assignment", id: assignment.id },
   });
 }
 

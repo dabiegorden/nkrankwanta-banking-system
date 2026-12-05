@@ -74,9 +74,6 @@ export const adminUsersService = {
   resendOnboarding: (id: string) =>
     apiRequest<{ onboardingEmail: EmailDelivery }>(`/admin/users/${encodeURIComponent(id)}/resend-onboarding`, { method: "POST" }),
 
-  securityEvents: (query: { limit: number; offset: number; outcome?: string; category?: string; actorUserId?: string }) =>
-    apiRequest<{ events: SecurityEvent[]; hasMore: boolean }>("/admin/security-events", { query: { ...query } }),
-
   permissions: () =>
     apiRequest<{ roles: Record<UserRole, string>; permissions: Array<{ id: string; label: string; roles: UserRole[] }> }>(
       "/admin/permissions"

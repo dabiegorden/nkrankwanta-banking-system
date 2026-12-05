@@ -21,6 +21,11 @@ import { adminActionLimiter, stepUpLimiter } from "../middleware/rate-limit.js";
 import { validate } from "../middleware/validate.js";
 import { provisionInputSchema, statusInputSchema, updateInputSchema } from "../services/user-management.service.js";
 import bankingRoutes from "./banking.routes.js";
+import { getDeliveries, postRetryDelivery } from "../controllers/notifications.controller.js";
+import { getAuditEvents, getSettings, patchSettings } from "../controllers/system.controller.js";
+import { auditQuerySchema } from "../services/audit-log.service.js";
+import { deliveryListSchema } from "../services/banking-notification.service.js";
+import { updateSettingsSchema } from "../services/settings.service.js";
 
 const router = Router();
 
@@ -54,6 +59,13 @@ router.get(
 );
 
 router.get("/v1/admin/permissions", admin, getPermissions);
+
+// Phase 9F: unified read-only audit viewer, notification delivery management and enforced settings.
+router.get("/v1/admin/audit-events", admin, validate(auditQuerySchema), getAuditEvents);
+router.get("/v1/admin/notification-deliveries", admin, validate(deliveryListSchema), getDeliveries);
+router.post("/v1/admin/notification-deliveries/:id/retry", adminAction, validate(z.object({ id: z.uuid() }).strict(), "params"), postRetryDelivery);
+router.get("/v1/admin/settings", admin, getSettings);
+router.patch("/v1/admin/settings", adminAction, validate(updateSettingsSchema, "body"), patchSettings);
 
 router.get(
   "/v1/admin/users",

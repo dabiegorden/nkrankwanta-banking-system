@@ -411,6 +411,7 @@ async function noticeCustomer(loanRow, event, extra = {}) {
       rejected: `NKB: loan application ${loanRow.reference} was not approved. Contact the bank for details.`,
     }[event],
     key: `loan-${event}/${loanRow.id}${extra.keySuffix ?? ""}`,
+    entity: { type: "loan", id: loanRow.id },
   });
 }
 
@@ -508,7 +509,7 @@ export async function assignLoanReviewer(id, { reviewerId, reason }, context) {
     changed = true;
   });
   const row = await findLoan(id);
-  if (changed) await notifyStaff(reviewerId, { template: "loanStaffNotice", data: { event: "review_assigned", loanReference: row.reference }, key: `loan-review-assigned/${id}/${reviewerId}` });
+  if (changed) await notifyStaff(reviewerId, { template: "loanStaffNotice", data: { event: "review_assigned", loanReference: row.reference }, key: `loan-review-assigned/${id}/${reviewerId}`, entity: { type: "loan", id } });
   return { loan: presentLoan(row) };
 }
 
@@ -573,7 +574,7 @@ async function decide(id, decision, { reason = null, notes = "" }, context) {
   if (!outcome.duplicate) {
     notifications =
       decision === "return"
-        ? await notifyStaff(outcome.recordedBy, { template: "loanStaffNotice", data: { event: "returned", loanReference: row.reference, reason }, key: `loan-returned/${id}/${row.reviewedAt?.getTime?.()}` })
+        ? await notifyStaff(outcome.recordedBy, { template: "loanStaffNotice", data: { event: "returned", loanReference: row.reference, reason }, key: `loan-returned/${id}/${row.reviewedAt?.getTime?.()}`, entity: { type: "loan", id } })
         : await noticeCustomer(row, decision === "approve" ? "approved" : "rejected");
   }
   return { loan: presentLoan(row), duplicate: outcome.duplicate, ...(notifications ? { notifications } : {}) };

@@ -297,7 +297,7 @@ export async function addExceptionNote(id, { body: text, requestClarification },
           transactionId: null,
           recipient: "collector",
           template: "reconciliationNotice",
-          payload: { recipientId: batch.collectorId, data: { event: "clarification", reference: batch.reference } },
+          payload: { recipientId: batch.collectorId, data: { event: "clarification", reference: batch.reference }, entity: { type: "reconciliation", id: row.batchId } },
         });
       } else if (collector && row.assignedTo) {
         intents.push({
@@ -305,7 +305,7 @@ export async function addExceptionNote(id, { body: text, requestClarification },
           transactionId: null,
           recipient: "staff",
           template: "exceptionNotice",
-          payload: { recipientId: row.assignedTo, data: { event: "response", reference: row.reference, title: row.title } },
+          payload: { recipientId: row.assignedTo, data: { event: "response", reference: row.reference, title: row.title }, entity: { type: "exception", id } },
         });
       }
       await recordIntents(tx, intents);

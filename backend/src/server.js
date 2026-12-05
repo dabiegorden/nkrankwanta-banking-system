@@ -15,6 +15,8 @@ import { apiLimiter, authRouteLimiters } from "./middleware/rate-limit.js";
 import { errorHandler, notFound } from "./middleware/error.js";
 import routes from "./routes/index.js";
 import { ensureDeviceKey } from "./services/device.service.js";
+import { startDeliveryWorker, stopDeliveryWorker } from "./services/banking-notification.service.js";
+import { startReminderScheduler, stopReminderScheduler } from "./services/reminder.service.js";
 
 export const app = express();
 
@@ -52,7 +54,12 @@ async function start() {
       `[server] ${config.appName} API listening on port ${config.port} (${config.env})`,
     );
   });
+  // Opt-in background work (never under tests): notification retries and scheduled reminders.
+  if (startDeliveryWorker()) console.log("[server] Notification delivery worker enabled");
+  if (startReminderScheduler()) console.log("[server] Scheduled reminders enabled");
   const shutdown = () => {
+    stopDeliveryWorker();
+    stopReminderScheduler();
     server.close(async () => {
       await closeDatabase().catch(() => {});
       process.exit(0);

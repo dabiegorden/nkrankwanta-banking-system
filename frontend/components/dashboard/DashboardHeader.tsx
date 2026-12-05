@@ -3,6 +3,7 @@ import { Link, useLocation } from "react-router"
 
 import { GlobalSearch } from "@/components/dashboard/GlobalSearch"
 import { IS_DEMO } from "@/src/services/app-mode"
+import { LiveNotificationBell } from "@/components/dashboard/LiveNotifications"
 import { NotificationBell } from "@/components/dashboard/NotificationBell"
 import { findNavItem, type PortalConfig } from "@/components/dashboard/portal"
 import { UserMenu } from "@/components/dashboard/UserMenu"
@@ -57,7 +58,7 @@ export function DashboardHeader({ portal }: { portal: PortalConfig }) {
       </Breadcrumb>
 
       <div className="flex min-w-0 flex-1 justify-center px-1 xl:px-4">
-        {/* Search and notifications cover demo banking records only. */}
+        {/* Global search covers demo banking records only. */}
         {IS_DEMO && <GlobalSearch portal={portal} />}
       </div>
 
@@ -75,7 +76,7 @@ export function DashboardHeader({ portal }: { portal: PortalConfig }) {
           <TooltipContent>Fictional records stored in this browser. No backend or database is connected.</TooltipContent>
         </Tooltip>
         )}
-        {IS_DEMO && <NotificationBell portal={portal} />}
+        {IS_DEMO ? <NotificationBell portal={portal} /> : <LiveNotificationBell portal={portal} />}
         <UserMenu portal={portal} />
       </div>
     </header>
