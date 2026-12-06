@@ -1,5 +1,6 @@
 import { useState } from "react"
 import { keepPreviousData, useQuery } from "@tanstack/react-query"
+import { Link } from "react-router"
 import { ChevronLeft, ChevronRight, CircleAlert, Download, MailCheck, RotateCw, Save, ScrollText, SlidersHorizontal } from "lucide-react"
 
 import { describeEvent, EVENT_CATEGORIES } from "@/components/admin/security-event-labels"
@@ -185,6 +186,16 @@ export function LiveAdminNotificationsPage() {
 
 /* ------------------------------------------------------------ audit log -- */
 
+/** Audited records the Administrator can open (?view=<id>); other entity types stay plain text. */
+const AUDIT_RECORD_ROUTE: Partial<Record<string, string>> = {
+  customer: "/admin/customers",
+  bank_transaction: "/admin/transactions",
+  loan: "/admin/loans",
+  field_assignment: "/admin/assignments",
+  reconciliation_batch: "/admin/reconciliation",
+  operational_exception: "/admin/exceptions",
+}
+
 const RESULT_TONES: Record<string, Tone> = { success: "success", accepted: "info", failure: "danger", denied: "warning", skipped: "neutral" }
 const AUDIT_PAGE = 25
 
@@ -312,9 +323,15 @@ function AuditLog({ category }: { category: "banking" | "authentication" }) {
                       <TableCell className="hidden text-xs md:table-cell">
                         <span className="flex flex-col leading-tight">
                           <span>{e.entityType}</span>
-                          <span className="max-w-40 truncate font-mono text-muted-foreground" title={e.entityId ?? undefined}>
-                            {e.entityId ?? "—"}
-                          </span>
+                          {e.entityId && AUDIT_RECORD_ROUTE[e.entityType] ? (
+                            <Link to={`${AUDIT_RECORD_ROUTE[e.entityType]}?view=${encodeURIComponent(e.entityId)}`} className="max-w-40 truncate font-mono text-primary underline-offset-4 hover:underline" title={e.entityId}>
+                              {e.entityId}
+                            </Link>
+                          ) : (
+                            <span className="max-w-40 truncate font-mono text-muted-foreground" title={e.entityId ?? undefined}>
+                              {e.entityId ?? "—"}
+                            </span>
+                          )}
                         </span>
                       </TableCell>
                       <TableCell className="hidden max-w-80 truncate text-xs text-muted-foreground lg:table-cell" title={details}>

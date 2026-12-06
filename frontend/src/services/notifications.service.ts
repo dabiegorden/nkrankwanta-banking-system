@@ -101,7 +101,21 @@ export interface SettingsResponse {
 type Query = Record<string, string | number | undefined>
 export type SettingsPatch = { [K in keyof SystemSettings]?: Partial<SystemSettings[K]> }
 
+/** Role-scoped sidebar counts from GET /navigation/summary. Keys absent for a role are not counted for it. */
+export interface NavigationSummary {
+  generatedAt: string
+  unreadNotifications: number
+  pendingVerifications?: number
+  pendingLoans?: number
+  awaitingReconciliation?: number
+  openExceptions?: number
+  openAssignments?: number
+  pendingCollections?: number
+}
+export type NavigationCount = Exclude<keyof NavigationSummary, "generatedAt">
+
 export const notificationsService = {
+  navigationSummary: () => apiRequest<NavigationSummary>("/navigation/summary"),
   inbox: (query: { page: number; pageSize: number; category?: string; state?: "unread" | "read" }) =>
     apiRequest<{ notifications: InboxNotification[]; total: number; unread: number; page: number; pageSize: number; generatedAt: string }>("/notifications", { query }),
   unreadCount: () => apiRequest<{ unread: number }>("/notifications/unread-count"),

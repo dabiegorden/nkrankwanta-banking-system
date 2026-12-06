@@ -18,6 +18,7 @@ import { listEntityEvents, recordBankingEvent } from "./banking-audit.service.js
 import { notifyCustomer } from "./banking-notification.service.js";
 import { formatAccraTime } from "./email.templates.js";
 import { loanPortfolioSummary } from "./loan.service.js";
+import { unreadCount } from "./notification-inbox.service.js";
 import { financialSummary } from "./transaction.service.js";
 import {
   accraDate,
@@ -643,3 +644,38 @@ export function listOwnCollections(customerId, query) {
   return pagedCollections(query, listFilters({ ...query, collectorId: undefined }, scope, null), customerColumns, scope);
 }
 
+
+/**
+ * Phase 10 navigation badges: a few role-scoped counts in one query, so the
+ * sidebar never derives figures in the browser. Officers count only review
+ * work assigned to them or still unassigned; Collectors count only their own
+ * field work; Customers get nothing beyond their unread notifications.
+ */
+export async function navigationSummary(actor) {
+  const me = actor.id;
+  const open = (assigneeColumn) => (actor.role === "bank_officer" ? sql`and (${sql.raw(assigneeColumn)} is null or ${sql.raw(assigneeColumn)} = ${me})` : sql``);
+  const unreadPromise = unreadCount(me);
+  let counts = {};
+  if (actor.role === "administrator" || actor.role === "bank_officer") {
+    const { rows } = await db.execute(sql`
+      select
+        (select count(*)::int from bank_transaction where status = 'pending_verification' ${open("assigned_reviewer_id")}) as pending_verifications,
+        (select count(*)::int from loan where status in ('pending_review', 'pending_disbursement') ${open("assigned_reviewer_id")}) as pending_loans,
+        (select count(*)::int from reconciliation_batch where status in ('submitted', 'under_review') ${open("assigned_reviewer_id")}) as awaiting_reconciliation,
+        (select count(*)::int from operational_exception where status <> 'resolved' ${actor.role === "bank_officer" ? sql`and assigned_to = ${me}` : sql``}) as open_exceptions`);
+    const r = rows[0];
+    counts = {
+      pendingVerifications: Number(r.pending_verifications),
+      pendingLoans: Number(r.pending_loans),
+      awaitingReconciliation: Number(r.awaiting_reconciliation),
+      openExceptions: Number(r.open_exceptions),
+    };
+  } else if (actor.role === "collector") {
+    const { rows } = await db.execute(sql`
+      select
+        (select count(*)::int from field_assignment where collector_id = ${me} and status in ('assigned', 'in_progress')) as open_assignments,
+        (select count(*)::int from bank_transaction where collector_id = ${me} and status = 'pending_verification') as pending_collections`);
+    counts = { openAssignments: Number(rows[0].open_assignments), pendingCollections: Number(rows[0].pending_collections) };
+  }
+  return { generatedAt: new Date().toISOString(), unreadNotifications: await unreadPromise, ...counts };
+}

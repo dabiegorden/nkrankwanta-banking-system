@@ -4,7 +4,7 @@ import { Outlet, useNavigation } from "react-router"
 
 import { DashboardHeader } from "@/components/dashboard/DashboardHeader"
 import { DashboardSidebar } from "@/components/dashboard/DashboardSidebar"
-import { PortalContext, type PortalConfig } from "@/components/dashboard/portal"
+import { DemoDataContext, PortalContext, type PortalConfig } from "@/components/dashboard/portal"
 import { StepUpDialog } from "@/components/auth/StepUpDialog"
 import { BrandMark } from "@/components/BrandLogo"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -34,7 +34,8 @@ export function DashboardLayout({ portal }: { portal: PortalConfig }) {
 function DemoDashboardLayout({ portal }: { portal: PortalConfig }) {
   const status = useBankingStore((state) => state.status)
   const error = useBankingStore((state) => state.error)
-  const settings = useBankingStore((state) => state.data?.settings)
+  const data = useBankingStore((state) => state.data)
+  const settings = data?.settings
   const load = useBankingStore((state) => state.load)
   const userId = useAuthStore((state) => state.user?.id)
   // The directory record, not the browser session, decides whether this user may act.
@@ -52,7 +53,11 @@ function DemoDashboardLayout({ portal }: { portal: PortalConfig }) {
   // Display preference only; applied before pages format any dates.
   setDatePattern(settings.dateFormat)
 
-  return <DashboardShell portal={portal} settings={settings} staffStatus={staffStatus} />
+  return (
+    <DemoDataContext.Provider value={data}>
+      <DashboardShell portal={portal} settings={settings} staffStatus={staffStatus} />
+    </DemoDataContext.Provider>
+  )
 }
 
 function DashboardShell({

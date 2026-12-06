@@ -94,5 +94,7 @@ export const queryKeys = {
   deliveries: (params: Record<string, unknown>) => ["deliveries", params] as const,
   auditEvents: (params: Record<string, unknown>) => ["audit-events", params] as const,
   settings: ["settings"] as const,
+  /** Sidebar badge counts; refreshed after every successful change (see useApiAction). */
+  navigation: ["navigation"] as const,
   permissions: ["permissions"] as const,
 }

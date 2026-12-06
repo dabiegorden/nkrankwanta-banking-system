@@ -42,12 +42,16 @@ export function LiveAssignmentsPage() {
   const [from, setFrom] = useState("")
   const [to, setTo] = useState("")
   const [creating, setCreating] = useState(false)
-  const selected = params.get("assignment")
+  // ?view= (global search, notifications) and the older ?assignment= link both open a record.
+  const selected = params.get("view") ?? params.get("assignment")
   const select = (id: string | null) =>
     setParams(
       (p) => {
         if (id) p.set("assignment", id)
-        else p.delete("assignment")
+        else {
+          p.delete("assignment")
+          p.delete("view")
+        }
         return p
       },
       { replace: true }

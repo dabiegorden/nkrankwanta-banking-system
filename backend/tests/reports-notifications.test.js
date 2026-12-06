@@ -437,3 +437,30 @@ test("settings: only enforced values, Administrator only, validated and applied"
   const audit = await db.select().from(schema.bankingAuditEvent).where(and(eq(schema.bankingAuditEvent.actorId, ids.admin), eq(schema.bankingAuditEvent.action, "settings.update")));
   assert.ok(audit.length >= 3);
 });
+
+test("navigation summary: role-scoped badge counts, own data only, no anonymous access", async () => {
+  const nav = async (key) => {
+    const res = await clients[key].get("/api/v1/navigation/summary");
+    assert.equal(res.status, 200, res.text);
+    return data(res);
+  };
+  const [adm0, off10, off20, col10, col20] = await Promise.all(["admin", "off1", "off2", "col1", "col2"].map(nav));
+  const pending = await collect("col2", "b", 1_234);
+  const [adm1, off11, off21, col11, col21] = await Promise.all(["admin", "off1", "off2", "col1", "col2"].map(nav));
+  assert.equal(adm1.pendingVerifications, adm0.pendingVerifications + 1);
+  assert.equal(col21.pendingCollections, col20.pendingCollections + 1, "the collector counts their own submission");
+  assert.equal(col11.pendingCollections, col10.pendingCollections, "never another collector's work");
+  assert.equal(off11.pendingVerifications, off10.pendingVerifications + 1, "unassigned work is open to every officer");
+  assert.equal(off21.pendingVerifications, off20.pendingVerifications + 1);
+  assert.equal("pendingVerifications" in col11, false, "collectors receive no branch-wide counts");
+
+  assert.equal((await clients.off1.post(`/api/v1/transactions/${pending.id}/claim`)).status, 200);
+  const [off12, off22] = await Promise.all(["off1", "off2"].map(nav));
+  assert.equal(off12.pendingVerifications, off11.pendingVerifications, "claimed work stays in the claimant's count");
+  assert.equal(off22.pendingVerifications, off21.pendingVerifications - 1, "and leaves other officers' counts");
+
+  const cust = await nav("cust1");
+  assert.deepEqual(Object.keys(cust).sort(), ["generatedAt", "unreadNotifications"]);
+  assert.equal(cust.unreadNotifications, data(await clients.cust1.get("/api/v1/notifications/unread-count")).unread);
+  assert.equal((await new TestClient().get("/api/v1/navigation/summary")).status, 401);
+});

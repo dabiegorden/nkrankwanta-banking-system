@@ -48,7 +48,7 @@ export const ADMIN_PORTAL: PortalConfig = {
       label: "Banking Operations",
       items: [
         { title: "Bank Accounts", to: "/admin/accounts", icon: WalletCards },
-        { title: "Loans", to: "/admin/loans", icon: HandCoins },
+        { title: "Loans", to: "/admin/loans", icon: HandCoins, serverBadge: "pendingLoans", badgeLabel: "loans awaiting review or disbursement" },
         { title: "Field Assignments", to: "/admin/assignments", icon: MapPinned },
         { title: "Transactions", to: "/admin/transactions", icon: ArrowLeftRight },
         {
@@ -57,14 +57,16 @@ export const ADMIN_PORTAL: PortalConfig = {
           icon: ClipboardCheck,
           badge: (data, now) => pendingItems(data, now).length || null,
           badgeLabel: "items awaiting review",
+          serverBadge: "pendingVerifications",
         },
-        { title: "Reconciliation", to: "/admin/reconciliation", icon: Scale },
+        { title: "Reconciliation", to: "/admin/reconciliation", icon: Scale, serverBadge: "awaitingReconciliation", badgeLabel: "cash declarations awaiting reconciliation" },
         {
           title: "Exceptions",
           to: "/admin/exceptions",
           icon: ShieldAlert,
           badge: (data) => data.exceptions.filter((e) => e.status !== "resolved").length || null,
           badgeLabel: "open exceptions",
+          serverBadge: "openExceptions",
         },
       ],
     },
@@ -84,6 +86,7 @@ export const ADMIN_PORTAL: PortalConfig = {
           icon: Bell,
           badge: (data, _now, userId) => unreadCount(data, "administrator", userId) || null,
           badgeLabel: "unread notifications",
+          serverBadge: "unreadNotifications",
         },
         { title: "System Settings", to: "/admin/settings", icon: Settings },
       ],
@@ -102,7 +105,7 @@ export const ADMIN_PORTAL: PortalConfig = {
     reconciliation: "/admin/reconciliation",
     exception: "/admin/exceptions",
   },
-  searchPlaceholder: "Search customers, transactions, users…",
+  searchPlaceholder: "Search customers, accounts, transactions…",
   // Notification links are canonical administrator paths already.
   resolveLink: (link) => link,
 }

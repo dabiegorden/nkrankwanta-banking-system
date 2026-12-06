@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { toast } from "@/components/ui/toast"
 import { useLiveList } from "@/hooks/use-live-list"
+import { useViewParam } from "@/hooks/use-view-param"
 import { useReauthentication } from "@/hooks/use-reauthentication"
 import type { ApiError } from "@/src/services/api-client"
 import {
@@ -48,7 +49,8 @@ export function LiveCustomersPage() {
   const [status, setStatus] = useState<LiveCustomerStatus | "">("")
   const [kycStatus, setKycStatus] = useState<KycStatus | "">("")
   const [creating, setCreating] = useState(false)
-  const [selected, setSelected] = useState<string | null>(null)
+  // Kept in ?view= so global search, notifications and links open the record directly.
+  const [selected, setSelected, closeSelected] = useViewParam()
 
   const queryClient = useQueryClient()
   const list = useLiveList(
@@ -160,7 +162,7 @@ export function LiveCustomersPage() {
           }}
         />
       )}
-      <LiveCustomerSheet customerId={selected} role={role} currentUserId={user?.id ?? ""} onClose={() => setSelected(null)} onError={onError} />
+      <LiveCustomerSheet customerId={selected} role={role} currentUserId={user?.id ?? ""} onClose={closeSelected} onError={onError} />
     </>
   )
 }

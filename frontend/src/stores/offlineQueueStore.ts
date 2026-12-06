@@ -65,107 +65,113 @@ const NEEDS_ATTENTION: readonly BankingErrorCode[] = ["forbidden", "validation_e
 /** Collectors whose queue is being synchronized right now, so a second click cannot start a parallel run. */
 const inFlight = new Set<string>()
 
-export const useOfflineQueueStore = create<QueueState & QueueActions>()(
-  persist(
-    (set, get) => {
-      const patch = (id: string, change: Partial<QueuedBase>) =>
-        set((state) => ({ records: state.records.map((r) => (r.id === id ? ({ ...r, ...change } as QueuedRecord) : r)) }))
+/* Created by a pure factory so live builds, which never use this demo queue, drop it entirely. */
+export const useOfflineQueueStore = /* @__PURE__ */ createOfflineQueueStore()
 
-      return {
-        records: [],
-        offline: {},
-        lastAttempt: {},
+function createOfflineQueueStore() {
+  const store = create<QueueState & QueueActions>()(
+    persist(
+      (set, get) => {
+        const patch = (id: string, change: Partial<QueuedBase>) =>
+          set((state) => ({ records: state.records.map((r) => (r.id === id ? ({ ...r, ...change } as QueuedRecord) : r)) }))
 
-        setOffline(userId, offline) {
-          set((state) => ({ offline: { ...state.offline, [userId]: offline } }))
-        },
+        return {
+          records: [],
+          offline: {},
+          lastAttempt: {},
 
-        enqueue(input) {
-          const record = {
-            ...input,
-            id: input.payload.clientSubmissionId,
-            queuedAt: Date.now(),
-            status: "queued",
-            attempts: 0,
-            lastAttemptAt: null,
-            lastError: null,
-            officialReference: null,
-            syncedAt: null,
-          } as QueuedRecord
-          // The same submission is queued once, however often the button is pressed.
-          if (!get().records.some((r) => r.id === record.id)) set((state) => ({ records: [...state.records, record] }))
-          return get().records.find((r) => r.id === record.id)!
-        },
+          setOffline(userId, offline) {
+            set((state) => ({ offline: { ...state.offline, [userId]: offline } }))
+          },
 
-        async synchronize(userId, { retry, ids }) {
-          const summary: SyncSummary = { synchronized: 0, failed: 0, attention: 0 }
-          if (inFlight.has(userId)) return summary
-          inFlight.add(userId)
-          try {
-            const eligible = (r: QueuedRecord) => r.status === "queued" || (retry && (r.status === "failed" || r.status === "requires_attention"))
-            const targets = get().records.filter((r) => r.ownerId === userId && eligible(r) && (!ids || ids.includes(r.id)))
-            for (const record of targets) {
-              const now = Date.now()
-              patch(record.id, { status: "synchronizing", attempts: record.attempts + 1, lastAttemptAt: now })
-              const { mutate } = useBankingStore.getState()
-              const result =
-                record.kind === "collection"
-                  ? await mutate((s) => s.submitCollection({ ...record.payload, queuedAt: record.queuedAt }))
-                  : await mutate((s) => s.recordFieldVisit({ ...record.payload, queuedAt: record.queuedAt }))
-              if (result.ok) {
-                const reference = "transaction" in result.data ? result.data.transaction.id : result.data.visit.id
-                patch(record.id, { status: "synchronized", officialReference: reference, syncedAt: Date.now(), lastError: null })
-                summary.synchronized += 1
-              } else {
-                const attention = NEEDS_ATTENTION.includes(result.error.code)
-                const detail = result.error.fields ? Object.values(result.error.fields).join(" ") : ""
-                patch(record.id, { status: attention ? "requires_attention" : "failed", lastError: [result.error.message, detail].filter(Boolean).join(" ") })
-                if (attention) summary.attention += 1
-                else summary.failed += 1
+          enqueue(input) {
+            const record = {
+              ...input,
+              id: input.payload.clientSubmissionId,
+              queuedAt: Date.now(),
+              status: "queued",
+              attempts: 0,
+              lastAttemptAt: null,
+              lastError: null,
+              officialReference: null,
+              syncedAt: null,
+            } as QueuedRecord
+            // The same submission is queued once, however often the button is pressed.
+            if (!get().records.some((r) => r.id === record.id)) set((state) => ({ records: [...state.records, record] }))
+            return get().records.find((r) => r.id === record.id)!
+          },
+
+          async synchronize(userId, { retry, ids }) {
+            const summary: SyncSummary = { synchronized: 0, failed: 0, attention: 0 }
+            if (inFlight.has(userId)) return summary
+            inFlight.add(userId)
+            try {
+              const eligible = (r: QueuedRecord) => r.status === "queued" || (retry && (r.status === "failed" || r.status === "requires_attention"))
+              const targets = get().records.filter((r) => r.ownerId === userId && eligible(r) && (!ids || ids.includes(r.id)))
+              for (const record of targets) {
+                const now = Date.now()
+                patch(record.id, { status: "synchronizing", attempts: record.attempts + 1, lastAttemptAt: now })
+                const { mutate } = useBankingStore.getState()
+                const result =
+                  record.kind === "collection"
+                    ? await mutate((s) => s.submitCollection({ ...record.payload, queuedAt: record.queuedAt }))
+                    : await mutate((s) => s.recordFieldVisit({ ...record.payload, queuedAt: record.queuedAt }))
+                if (result.ok) {
+                  const reference = "transaction" in result.data ? result.data.transaction.id : result.data.visit.id
+                  patch(record.id, { status: "synchronized", officialReference: reference, syncedAt: Date.now(), lastError: null })
+                  summary.synchronized += 1
+                } else {
+                  const attention = NEEDS_ATTENTION.includes(result.error.code)
+                  const detail = result.error.fields ? Object.values(result.error.fields).join(" ") : ""
+                  patch(record.id, { status: attention ? "requires_attention" : "failed", lastError: [result.error.message, detail].filter(Boolean).join(" ") })
+                  if (attention) summary.attention += 1
+                  else summary.failed += 1
+                }
               }
+              set((state) => ({ lastAttempt: { ...state.lastAttempt, [userId]: Date.now() } }))
+              return summary
+            } finally {
+              inFlight.delete(userId)
             }
-            set((state) => ({ lastAttempt: { ...state.lastAttempt, [userId]: Date.now() } }))
-            return summary
-          } finally {
-            inFlight.delete(userId)
+          },
+        }
+      },
+      {
+        name: "nkrankwanta-demo-offline-queue",
+        version: 1,
+        storage: createJSONStorage(() => localStorage),
+        partialize: (state) => ({ records: state.records, offline: state.offline, lastAttempt: state.lastAttempt }),
+        // A record interrupted mid-synchronization (tab closed or reloaded) is queued again.
+        // Its idempotency key guarantees a retry cannot create a second record.
+        merge: (persisted, current) => {
+          const saved = persisted as Partial<QueueState> | undefined
+          if (!saved || !Array.isArray(saved.records)) return current
+          return {
+            ...current,
+            records: saved.records.map((r) => (r.status === "synchronizing" ? { ...r, status: "queued" as const } : r)),
+            offline: saved.offline ?? {},
+            lastAttempt: saved.lastAttempt ?? {},
           }
         },
       }
-    },
-    {
-      name: "nkrankwanta-demo-offline-queue",
-      version: 1,
-      storage: createJSONStorage(() => localStorage),
-      partialize: (state) => ({ records: state.records, offline: state.offline, lastAttempt: state.lastAttempt }),
-      // A record interrupted mid-synchronization (tab closed or reloaded) is queued again.
-      // Its idempotency key guarantees a retry cannot create a second record.
-      merge: (persisted, current) => {
-        const saved = persisted as Partial<QueueState> | undefined
-        if (!saved || !Array.isArray(saved.records)) return current
-        return {
-          ...current,
-          records: saved.records.map((r) => (r.status === "synchronizing" ? { ...r, status: "queued" as const } : r)),
-          offline: saved.offline ?? {},
-          lastAttempt: saved.lastAttempt ?? {},
-        }
-      },
-    }
+    )
   )
-)
 
-/*
- * Records belong to the demo dataset they were queued against. When the
- * dataset is regenerated by "Reset Demo Data", the queue is cleared with it,
- * because the customers, accounts and visits it referred to were replaced.
- */
-useBankingStore.subscribe((state) => {
-  const generatedAt = state.data?.meta.generatedAt
-  if (generatedAt === undefined) return
-  const { records } = useOfflineQueueStore.getState()
-  if (records.some((r) => r.datasetGeneratedAt !== generatedAt)) {
-    useOfflineQueueStore.setState({ records: records.filter((r) => r.datasetGeneratedAt === generatedAt) })
-  }
-})
+  /*
+   * Records belong to the demo dataset they were queued against. When the
+   * dataset is regenerated by "Reset Demo Data", the queue is cleared with it,
+   * because the customers, accounts and visits it referred to were replaced.
+   */
+  useBankingStore.subscribe((state) => {
+    const generatedAt = state.data?.meta.generatedAt
+    if (generatedAt === undefined) return
+    const { records } = store.getState()
+    if (records.some((r) => r.datasetGeneratedAt !== generatedAt)) {
+      store.setState({ records: records.filter((r) => r.datasetGeneratedAt === generatedAt) })
+    }
+  })
+  return store
+}
 
 /** Records owned by one collector, newest first. Other users' records are never returned. */
 export function ownQueue(records: readonly QueuedRecord[], userId: string): QueuedRecord[] {

@@ -7,7 +7,7 @@ import { ChartDataTable } from "@/components/dashboard/DashboardCharts"
 import { LivePagination } from "@/components/dashboard/LiveListStatus"
 import { PageHeader } from "@/components/dashboard/PageHeader"
 import { SectionCard } from "@/components/dashboard/SectionCard"
-import { DateFilter, SelectFilter } from "@/components/dashboard/TableFilters"
+import { DateFilter, SearchFilter, SelectFilter } from "@/components/dashboard/TableFilters"
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { ChartContainer, ChartLegend, ChartLegendContent, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@/components/ui/chart"
@@ -17,7 +17,10 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { toast } from "@/components/ui/toast"
 import { formatDateTime, formatGhs, formatGhsCompact, formatNumber } from "@/lib/format"
 import { apiErrorOf, unwrap } from "@/lib/query-client"
+import { customerAccountsService } from "@/src/services/customer-accounts.service"
+import { fieldOperationsService } from "@/src/services/field-operations.service"
 import { queryKeys } from "@/src/services/query-keys"
+import { useAuthStore } from "@/src/stores/authStore"
 import {
   reportsService,
   type Granularity,
@@ -161,6 +164,23 @@ export function LiveReportsPage({ description = "Operational reports calculated 
   const [exporting, setExporting] = useState(false)
 
   const shownFilters = (def?.filters ?? []).filter((f) => FILTER_LABEL[f] && (def ? filterOptions(def, f).length > 0 : false))
+  // Collector and customer filters: Administrators and Bank Officers only, for reports that support them.
+  const office = useAuthStore((s) => s.user?.role === "administrator" || s.user?.role === "bank_officer")
+  const recordFilters = (["collectorId", "customerId"] as const).filter((f) => office && def?.filters.includes(f))
+  const [customerSearch, setCustomerSearch] = useState("")
+  const collectorOptions = useQuery({
+    queryKey: [...queryKeys.collectors.list({ page: 1, pageSize: 100 }), "report-filter"],
+    queryFn: async () => (await unwrap(fieldOperationsService.listCollectors({ page: 1, pageSize: 100 }))).collectors.map((c) => ({ value: c.id, label: c.name })),
+    enabled: recordFilters.includes("collectorId"),
+    staleTime: 5 * 60_000,
+  })
+  const customerQuery = customerSearch.trim()
+  const customerOptions = useQuery({
+    queryKey: [...queryKeys.customers.list({ page: 1, pageSize: 20, search: customerQuery }), "report-filter"],
+    queryFn: async () => (await unwrap(customerAccountsService.listCustomers({ page: 1, pageSize: 20, search: customerQuery }))).customers.map((c) => ({ value: c.id, label: `${c.fullName} (${c.reference})` })),
+    enabled: recordFilters.includes("customerId") && customerQuery.length >= 2,
+    staleTime: 60_000,
+  })
   const query: ReportQuery = {
     from: from || undefined,
     to: to || undefined,
@@ -168,7 +188,7 @@ export function LiveReportsPage({ description = "Operational reports calculated 
     sort,
     page,
     pageSize: PAGE_SIZE,
-    ...Object.fromEntries(shownFilters.map((f) => [f, filters[f] || undefined])),
+    ...Object.fromEntries([...shownFilters, ...recordFilters].map((f) => [f, filters[f] || undefined])),
   }
   const result = useQuery({
     queryKey: queryKeys.reports.run(def?.id ?? "", query),
@@ -250,6 +270,21 @@ export function LiveReportsPage({ description = "Operational reports calculated 
             {shownFilters.map((f) => (
               <SelectFilter key={f} label={FILTER_LABEL[f]!} value={filters[f] ?? ""} onChange={(v) => change(() => setFilters((s) => ({ ...s, [f]: v })))} options={options(filterOptions(def, f))} allLabel="All" />
             ))}
+            {recordFilters.includes("collectorId") && (
+              <SelectFilter label="Collector" value={filters.collectorId ?? ""} onChange={(v) => change(() => setFilters((s) => ({ ...s, collectorId: v })))} options={collectorOptions.data ?? []} allLabel={collectorOptions.isError ? "All (list unavailable)" : "All collectors"} />
+            )}
+            {recordFilters.includes("customerId") && (
+              <>
+                <SearchFilter label="Find customer" value={customerSearch} onChange={setCustomerSearch} placeholder="Name or reference (2+ characters)" />
+                <SelectFilter
+                  label="Customer"
+                  value={filters.customerId ?? ""}
+                  onChange={(v) => change(() => setFilters((s) => ({ ...s, customerId: v })))}
+                  options={[...(customerOptions.data ?? []), ...(filters.customerId && !customerOptions.data?.some((o) => o.value === filters.customerId) ? [{ value: filters.customerId, label: "Selected customer" }] : [])]}
+                  allLabel="All customers"
+                />
+              </>
+            )}
           </div>
           <p className="flex items-start gap-2 text-xs text-muted-foreground">
             <Info aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />

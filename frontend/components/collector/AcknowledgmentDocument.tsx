@@ -8,7 +8,7 @@ import { formatDateTime, formatGhs } from "@/lib/format"
 
 const STATE: Record<AcknowledgmentState, LabelTone & { notice: string }> = {
   unsynchronized: {
-    label: "Unsynchronized",
+    label: "Saved on this device (not sent)",
     tone: "warning",
     notice: "Saved on this device only. This record has not reached the bank and is not in the verification queue. It is not a receipt and confirms no payment.",
   },
@@ -32,7 +32,7 @@ export function AcknowledgmentDocument({ details, institution, variant = "demo" 
   const banner = !live
     ? "Not a receipt — academic demonstration record"
     : details.state === "unsynchronized"
-      ? "UNSYNCHRONIZED — NOT RECEIVED BY THE BANK"
+      ? "SAVED ON THIS DEVICE (NOT SENT) — NOT RECEIVED BY THE BANK"
       : details.state === "pending_verification"
         ? "PENDING INDEPENDENT VERIFICATION — NOT AN APPROVED FINANCIAL RECEIPT"
         : "Submission acknowledgment — not a financial receipt"

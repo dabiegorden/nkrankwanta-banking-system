@@ -1,9 +1,9 @@
-import { useState, useSyncExternalStore } from "react"
+import { useContext, useState, useSyncExternalStore } from "react"
 import { LogOut } from "lucide-react"
 import { Link, NavLink, useLocation } from "react-router"
 
 import { BrandMark } from "@/components/BrandLogo"
-import { findNavItem, type NavItem, type PortalConfig } from "@/components/dashboard/portal"
+import { DemoDataContext, findNavItem, type NavItem, type PortalConfig } from "@/components/dashboard/portal"
 import {
   Sidebar,
   SidebarContent,
@@ -20,30 +20,35 @@ import {
   useSidebar,
 } from "@/components/ui/sidebar"
 import { Spinner } from "@/components/ui/spinner"
+import { SignOutGuard } from "@/components/collector/SignOutGuard"
 import { useNow } from "@/hooks/use-now"
 import { cn } from "@/lib/utils"
 import { useAuthStore } from "@/src/stores/authStore"
-import { useBankingStore } from "@/src/stores/bankingStore"
+import { useNavigationSummary } from "@/hooks/use-live-notifications"
+import { IS_LIVE } from "@/src/services/app-mode"
+import type { NavigationSummary } from "@/src/services/notifications.service"
 import type { BankingDataset } from "@/src/types/banking.types"
 
 /** Role-specific navigation built on the official shadcn sidebar. */
 export function DashboardSidebar({ portal }: { portal: PortalConfig }) {
   const { pathname } = useLocation()
-  const data = useBankingStore((state) => state.data)
+  const data = useContext(DemoDataContext)
   const now = useNow()
   const userId = useAuthStore((state) => state.user?.id ?? "")
-  const signOut = useAuthStore((state) => state.signOut)
   const { isMobile, setOpenMobile } = useSidebar()
   const [signingOut, setSigningOut] = useState(false)
   const activePath = findNavItem(portal, pathname)?.item.to
+  // Live badges come only from the server; none are shown until it answers.
+  const summary = useNavigationSummary(IS_LIVE).data ?? null
 
   function closeOnMobile() {
     if (isMobile) setOpenMobile(false)
   }
 
-  async function handleSignOut() {
+  async function handleSignOut(requestSignOut: () => Promise<void>) {
     setSigningOut(true)
-    await signOut()
+    await requestSignOut()
+    setSigningOut(false)
   }
 
   return (
@@ -77,7 +82,7 @@ export function DashboardSidebar({ portal }: { portal: PortalConfig }) {
             <SidebarGroupContent>
               <SidebarMenu className="gap-0.5">
                 {group.items.map((item) => (
-                  <NavItemRow key={item.to} item={item} active={item.to === activePath} data={data} now={now} userId={userId} onNavigate={closeOnMobile} />
+                  <NavItemRow key={item.to} item={item} active={item.to === activePath} data={data} summary={summary} now={now} userId={userId} onNavigate={closeOnMobile} />
                 ))}
               </SidebarMenu>
             </SidebarGroupContent>
@@ -86,19 +91,23 @@ export function DashboardSidebar({ portal }: { portal: PortalConfig }) {
       </SidebarContent>
 
       <SidebarFooter className="p-3">
-        <SidebarMenu>
-          <SidebarMenuItem>
-            <SidebarMenuButton
-              tooltip="Sign Out"
-              onClick={handleSignOut}
-              disabled={signingOut}
-              className="h-10 gap-3 border border-sidebar-border px-3 text-subtle-foreground hover:text-foreground"
-            >
-              {signingOut ? <Spinner aria-hidden="true" /> : <LogOut aria-hidden="true" />}
-              <span>{signingOut ? "Signing out…" : "Sign Out"}</span>
-            </SidebarMenuButton>
-          </SidebarMenuItem>
-        </SidebarMenu>
+        <SignOutGuard>
+          {(requestSignOut) => (
+            <SidebarMenu>
+              <SidebarMenuItem>
+                <SidebarMenuButton
+                  tooltip="Sign Out"
+                  onClick={() => void handleSignOut(requestSignOut)}
+                  disabled={signingOut}
+                  className="h-10 gap-3 border border-sidebar-border px-3 text-subtle-foreground hover:text-foreground"
+                >
+                  {signingOut ? <Spinner aria-hidden="true" /> : <LogOut aria-hidden="true" />}
+                  <span>{signingOut ? "Signing out…" : "Sign Out"}</span>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            </SidebarMenu>
+          )}
+        </SignOutGuard>
       </SidebarFooter>
       <SidebarRail />
     </Sidebar>
@@ -108,9 +117,9 @@ export function DashboardSidebar({ portal }: { portal: PortalConfig }) {
 const noSubscription = () => () => {}
 
 /** One navigation link with its optional live count badge. */
-function NavItemRow({ item, active, data, now, userId, onNavigate }: { item: NavItem; active: boolean; data: BankingDataset | null; now: number; userId: string; onNavigate: () => void }) {
+function NavItemRow({ item, active, data, summary, now, userId, onNavigate }: { item: NavItem; active: boolean; data: BankingDataset | null; summary: NavigationSummary | null; now: number; userId: string; onNavigate: () => void }) {
   const live = useSyncExternalStore(item.liveBadge?.subscribe ?? noSubscription, () => item.liveBadge?.getCount(userId) ?? 0)
-  const dataCount = (data && item.badge?.(data, now, userId)) ?? null
+  const dataCount = IS_LIVE ? (item.serverBadge && summary?.[item.serverBadge]) || null : ((data && item.badge?.(data, now, userId)) ?? null)
   const count = item.liveBadge ? live || null : dataCount
   return (
     <SidebarMenuItem>

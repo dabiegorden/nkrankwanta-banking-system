@@ -13,7 +13,9 @@ import { matchesQuery } from "@/lib/utils"
 import { useAuthStore } from "@/src/stores/authStore"
 import { useBankingData } from "@/src/stores/bankingStore"
 
-type Result = { entity: SearchEntity; id: string; title: string; subtitle: string }
+/** One search hit. `query` pre-fills the destination list (?q=) for pages without a detail panel. */
+export type SearchResult = { entity: SearchEntity; id: string; title: string; subtitle: string; query?: string }
+type Result = SearchResult
 
 const GROUPS: { entity: SearchEntity; heading: string; icon: LucideIcon }[] = [
   { entity: "customer", heading: "Customers", icon: BookUser },
@@ -26,26 +28,14 @@ const GROUPS: { entity: SearchEntity; heading: string; icon: LucideIcon }[] = [
   { entity: "user", heading: "Users", icon: Users },
 ]
 
-const LIMIT = 5
+export const SEARCH_LIMIT = 5
+const LIMIT = SEARCH_LIMIT
 
-/** Command-palette search across the records this portal may open. */
+/** Demo mode: command-palette search across the demo records this portal may open. */
 export function GlobalSearch({ portal }: { portal: PortalConfig }) {
-  const [open, setOpen] = useState(false)
   const [query, setQuery] = useState("")
   const data = useBankingData()
   const userId = useAuthStore((s) => s.user?.id ?? "")
-  const navigate = useNavigate()
-
-  useEffect(() => {
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key.toLowerCase() === "k" && (event.metaKey || event.ctrlKey)) {
-        event.preventDefault()
-        setOpen((value) => !value)
-      }
-    }
-    window.addEventListener("keydown", onKeyDown)
-    return () => window.removeEventListener("keydown", onKeyDown)
-  }, [])
 
   const results = useMemo(() => {
     const q = query.trim()
@@ -90,10 +80,54 @@ export function GlobalSearch({ portal }: { portal: PortalConfig }) {
     return map
   }, [data, query, portal, userId])
 
-  function select(result: Result) {
+  return <SearchPalette portal={portal} query={query} onQueryChange={setQuery} results={results} description="Search the demo records this portal can open." />
+}
+
+/**
+ * The header search button and command palette shared by demo and live
+ * search. Results open each record's page with ?view=<id>; only record types
+ * this portal has a page for are ever shown.
+ */
+export function SearchPalette({
+  portal,
+  query,
+  onQueryChange,
+  results,
+  description,
+  status = "ready",
+}: {
+  portal: PortalConfig
+  query: string
+  onQueryChange: (query: string) => void
+  results: Map<SearchEntity, SearchResult[]>
+  description: string
+  status?: "ready" | "loading" | "error"
+}) {
+  const [open, setOpen] = useState(false)
+  const navigate = useNavigate()
+
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key.toLowerCase() === "k" && (event.metaKey || event.ctrlKey)) {
+        event.preventDefault()
+        setOpen((value) => !value)
+      }
+    }
+    window.addEventListener("keydown", onKeyDown)
+    return () => window.removeEventListener("keydown", onKeyDown)
+  }, [])
+
+  // Each search starts empty, so a closed palette never leaves an old query behind.
+  useEffect(() => {
+    if (!open) onQueryChange("")
+  }, [open, onQueryChange])
+
+  function select(result: SearchResult) {
     setOpen(false)
-    setQuery("")
-    navigate(`${portal.recordRoutes[result.entity]}?view=${encodeURIComponent(result.id)}`)
+    onQueryChange("")
+    const params = new URLSearchParams({ view: result.id })
+    if (result.query) params.set("q", result.query)
+    navigate(`${portal.recordRoutes[result.entity]}?${params}`)
   }
 
   const hasResults = [...results.values()].some((list) => list.length > 0)
@@ -113,12 +147,16 @@ export function GlobalSearch({ portal }: { portal: PortalConfig }) {
         </span>
         <Kbd className="ml-auto hidden sm:inline-flex">Ctrl K</Kbd>
       </Button>
-      <CommandDialog open={open} onOpenChange={setOpen} title="Search records" description="Search the demo records this portal can open." className="sm:max-w-xl">
+      <CommandDialog open={open} onOpenChange={setOpen} title="Search records" description={description} className="sm:max-w-xl">
         <Command shouldFilter={false}>
-          <CommandInput value={query} onValueChange={setQuery} placeholder="Type a name, reference or account number…" aria-label="Search records" />
+          <CommandInput value={query} onValueChange={onQueryChange} placeholder="Type a name, reference or account number…" aria-label="Search records" />
           <CommandList className="max-h-[min(60svh,26rem)]">
             {query.trim().length < 2 ? (
               <p className="px-3 py-6 text-center text-sm text-muted-foreground">Type at least two characters to search.</p>
+            ) : status === "error" ? (
+              <p role="alert" className="px-3 py-6 text-center text-sm text-destructive">Search is unavailable right now. Try again shortly.</p>
+            ) : status === "loading" && !hasResults ? (
+              <p role="status" className="px-3 py-6 text-center text-sm text-muted-foreground">Searching…</p>
             ) : (
               !hasResults && <CommandEmpty>No matching records.</CommandEmpty>
             )}

@@ -25,6 +25,19 @@ export function useUnreadNotifications() {
   })
 }
 
+/** Server badge counts for the sidebar (live mode only), polled like the unread count. */
+export function useNavigationSummary(enabled: boolean) {
+  const signedIn = useAuthStore((state) => state.status === "authenticated")
+  return useQuery({
+    queryKey: queryKeys.navigation,
+    queryFn: () => unwrap(notificationsService.navigationSummary()),
+    enabled: signedIn && enabled,
+    staleTime: 15_000,
+    refetchInterval: (query) => (query.state.status === "error" ? false : POLL_MS),
+    refetchIntervalInBackground: false,
+  })
+}
+
 /** One page of the personal inbox. */
 export function useInbox(params: { page: number; pageSize: number; category?: string; state?: "unread" | "read" }, enabled = true) {
   const signedIn = useAuthStore((state) => state.status === "authenticated")

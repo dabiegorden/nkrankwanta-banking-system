@@ -1,5 +1,5 @@
 import { AppError, sendOk } from "../libs/api-response.js";
-import { dailySummary, getAcknowledgment, getCollection, listCollections, listOwnCollections, operationsSummary, submitCollection } from "../services/collection.service.js";
+import { dailySummary, getAcknowledgment, getCollection, listCollections, listOwnCollections, navigationSummary, operationsSummary, submitCollection } from "../services/collection.service.js";
 import { findLinkedCustomer } from "../services/customer.service.js";
 import {
   cancelAssignment,
@@ -46,6 +46,8 @@ export const getCollectionAcknowledgment = async (req, res) => sendOk(res, await
 export const postCollection = async (req, res) => created(res, await submitCollection(req.valid.body, bankingContext(req)));
 export const getDailySummary = async (req, res) => sendOk(res, await dailySummary(req.valid.query, req.auth.user));
 export const getOperationsSummary = async (_req, res) => sendOk(res, await operationsSummary());
+/** Phase 10: sidebar badge counts, scoped to the signed-in user's role. */
+export const getNavigationSummary = async (req, res) => sendOk(res, await navigationSummary(req.auth.user));
 
 /** Customer self-service: scoped to the session user's linked customer record. */
 export async function getMyCollections(req, res) {

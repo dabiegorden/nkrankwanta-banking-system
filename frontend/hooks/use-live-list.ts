@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react"
+import { useSearchParams } from "react-router"
 import { keepPreviousData, useQuery, type QueryKey } from "@tanstack/react-query"
 
 import { apiErrorOf, unwrap } from "@/lib/query-client"
@@ -25,10 +26,20 @@ export function useLiveList<R extends PageResult, T>(
   pick: (data: R) => T[],
   filterKey: string
 ) {
-  const [search, setSearch] = useState("")
-  const [query, setQuery] = useState("")
+  // A link may pre-fill the search with ?q= (e.g. a global search result for a record without a detail panel).
+  const linked = useSearchParams()[0].get("q") ?? ""
+  const [search, setSearch] = useState(linked)
+  const [query, setQuery] = useState(linked)
   const [page, setPage] = useState(1)
   const [prevFilterKey, setPrevFilterKey] = useState(filterKey)
+  const [prevLinked, setPrevLinked] = useState(linked)
+
+  if (prevLinked !== linked) {
+    setPrevLinked(linked)
+    setSearch(linked)
+    setQuery(linked)
+    setPage(1)
+  }
 
   if (prevFilterKey !== filterKey) {
     setPrevFilterKey(filterKey)

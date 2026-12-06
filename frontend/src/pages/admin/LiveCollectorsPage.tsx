@@ -19,6 +19,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { toast } from "@/components/ui/toast"
 import { useApiAction } from "@/hooks/use-api-action"
 import { useLiveList } from "@/hooks/use-live-list"
+import { useViewParam } from "@/hooks/use-view-param"
 import { useOpenReset } from "@/hooks/use-open-reset"
 import { useReauthentication } from "@/hooks/use-reauthentication"
 import { ASSIGNMENT_PURPOSE, ASSIGNMENT_STATUS } from "@/lib/banking-labels"
@@ -41,7 +42,8 @@ export function LiveCollectorsPage() {
   const role = useAuthStore((s) => s.user?.role)
   const isAdmin = role === "administrator"
   const [status, setStatus] = useState("")
-  const [selected, setSelected] = useState<string | null>(null)
+  // Kept in ?view= so global search, notifications and links open the record directly.
+  const [selected, setSelected, closeSelected] = useViewParam()
   const list = useLiveList(
     ({ page, search }) => queryKeys.collectors.list({ page, search, status }),
     ({ page, search }) => api.listCollectors({ page, pageSize: PAGE_SIZE, search, status: status || undefined }),
@@ -127,7 +129,7 @@ export function LiveCollectorsPage() {
         )}
       </section>
 
-      <CollectorSheet collectorId={selected} isAdmin={isAdmin} onClose={() => setSelected(null)} />
+      <CollectorSheet collectorId={selected} isAdmin={isAdmin} onClose={closeSelected} />
     </>
   )
 }

@@ -14,6 +14,7 @@ import { Button, buttonVariants } from "@/components/ui/button"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { toast } from "@/components/ui/toast"
 import { useLiveList } from "@/hooks/use-live-list"
+import { useViewParam } from "@/hooks/use-view-param"
 import { COLLECTION_METHOD, TRANSACTION_STATUS, TRANSACTION_TYPE, optionsOf } from "@/lib/banking-labels"
 import { downloadCsv, toCsv } from "@/lib/csv"
 import { formatDateTime, formatGhs } from "@/lib/format"
@@ -43,7 +44,8 @@ function LiveCollectionsList({ view }: { view: View }) {
   const [from, setFrom] = useState("")
   const [to, setTo] = useState("")
   const [sort, setSort] = useState("newest")
-  const [selected, setSelected] = useState<string | null>(null)
+  // Kept in ?view= so global search, notifications and links open the record directly.
+  const [selected, setSelected, closeSelected] = useViewParam()
   const [exporting, setExporting] = useState(false)
 
   const filters = { status: status || undefined, method: method || undefined, from: from || undefined, to: to || undefined, sort }
@@ -188,7 +190,7 @@ function LiveCollectionsList({ view }: { view: View }) {
         )}
       </section>
 
-      <LiveTransactionSheet transactionId={selected} onClose={() => setSelected(null)} onOpen={setSelected} />
+      <LiveTransactionSheet transactionId={selected} onClose={closeSelected} onOpen={setSelected} />
     </>
   )
 }

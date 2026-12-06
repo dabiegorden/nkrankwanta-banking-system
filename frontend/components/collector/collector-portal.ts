@@ -19,6 +19,7 @@ import {
 import { linkResolver, type PortalConfig } from "@/components/dashboard/portal"
 import { assignmentStatus, collectorCustomerIds, getIndex, unreadCount } from "@/lib/banking-selectors"
 import { IS_LIVE } from "@/src/services/app-mode"
+import { unsynchronizedLiveCount, useLiveFieldQueueStore } from "@/src/stores/liveFieldQueueStore"
 import { unsynchronizedCount, useOfflineQueueStore } from "@/src/stores/offlineQueueStore"
 import type { BankingDataset } from "@/src/types/banking.types"
 
@@ -50,7 +51,7 @@ export const COLLECTOR_PORTAL: PortalConfig = {
     {
       label: "Field Operations",
       items: [
-        { title: "My Assignments", to: "/collector/assignments", icon: ClipboardList, badge: (data, now, userId) => openAssignments(data, now, userId) || null, badgeLabel: "open field visits" },
+        { title: "My Assignments", to: "/collector/assignments", icon: ClipboardList, badge: (data, now, userId) => openAssignments(data, now, userId) || null, serverBadge: "openAssignments", badgeLabel: "open field visits" },
         { title: "Assigned Customers", to: "/collector/customers", icon: BookUser },
         { title: "Search Customer", to: "/collector/customer-search", icon: UserSearch },
         { title: "Field Visits", to: "/collector/visits", icon: MapPinned },
@@ -67,6 +68,7 @@ export const COLLECTOR_PORTAL: PortalConfig = {
           icon: ListChecks,
           badge: (data) => data.transactions.filter((t) => t.status === "pending_verification" && t.type !== "reversal").length || null,
           badgeLabel: "collections awaiting verification",
+          serverBadge: "pendingCollections",
         },
         { title: "Receipts", to: "/collector/receipts", icon: ReceiptText },
         { title: "Daily Summary", to: "/collector/daily-summary", icon: CalendarCheck },
@@ -81,7 +83,10 @@ export const COLLECTOR_PORTAL: PortalConfig = {
           title: "Offline Queue & Sync",
           to: "/collector/sync",
           icon: RefreshCw,
-          liveBadge: { subscribe: useOfflineQueueStore.subscribe, getCount: (userId) => unsynchronizedCount(useOfflineQueueStore.getState().records, userId) },
+          // Live: this device's queue for the signed-in Collector; demo: the demonstration queue.
+          liveBadge: IS_LIVE
+            ? { subscribe: useLiveFieldQueueStore.subscribe, getCount: (userId) => unsynchronizedLiveCount(useLiveFieldQueueStore.getState().records, userId) }
+            : { subscribe: useOfflineQueueStore.subscribe, getCount: (userId) => unsynchronizedCount(useOfflineQueueStore.getState().records, userId) },
           badgeLabel: "records not yet synchronized",
         },
       ],
@@ -89,7 +94,7 @@ export const COLLECTOR_PORTAL: PortalConfig = {
     {
       label: "Account",
       items: [
-        { title: "Notifications", to: "/collector/notifications", icon: Bell, badge: (data, _now, userId) => unreadCount(data, "collector", userId) || null, badgeLabel: "unread notifications" },
+        { title: "Notifications", to: "/collector/notifications", icon: Bell, badge: (data, _now, userId) => unreadCount(data, "collector", userId) || null, serverBadge: "unreadNotifications", badgeLabel: "unread notifications" },
         { title: "My Profile", to: "/collector/profile", icon: UserRound },
       ],
     },

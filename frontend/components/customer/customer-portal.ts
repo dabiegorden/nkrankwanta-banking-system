@@ -84,7 +84,7 @@ export const CUSTOMER_PORTAL: PortalConfig = {
     {
       label: "Account",
       items: [
-        { title: "Notifications", to: "/customer/notifications", icon: Bell, badge: (data, _now, userId) => unreadCount(data, "customer", userId) || null, badgeLabel: "unread notifications" },
+        { title: "Notifications", to: "/customer/notifications", icon: Bell, badge: (data, _now, userId) => unreadCount(data, "customer", userId) || null, serverBadge: "unreadNotifications", badgeLabel: "unread notifications" },
         { title: "My Profile", to: "/customer/profile", icon: UserRound },
       ],
     },

@@ -60,6 +60,7 @@ import {
   getCollectors,
   getDailySummary,
   getMyCollections,
+  getNavigationSummary,
   getOperationsSummary,
   getVisitById,
   getVisits,
@@ -351,6 +352,7 @@ router.get("/reports/:report", staffOrOwn, validate(reportParamsSchema, "params"
 const anyUser = protect();
 router.get("/notifications", anyUser, validate(inboxListSchema), getInbox);
 router.get("/notifications/unread-count", anyUser, getUnreadCount);
+router.get("/navigation/summary", anyUser, getNavigationSummary);
 router.post("/notifications/read-all", anyUser, postReadAll);
 router.patch("/notifications/:id/read", anyUser, validate(z.object({ id: z.uuid() }).strict(), "params"), patchRead);
 

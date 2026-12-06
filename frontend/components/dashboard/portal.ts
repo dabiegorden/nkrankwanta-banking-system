@@ -1,6 +1,7 @@
 import { createContext, useContext } from "react"
 import type { LucideIcon } from "lucide-react"
 
+import type { NavigationCount } from "@/src/services/notifications.service"
 import type { UserRole } from "@/src/types/auth.types"
 import type { BankingDataset, EntityType } from "@/src/types/banking.types"
 
@@ -9,7 +10,10 @@ export type NavItem = {
   title: string
   to: string
   icon: LucideIcon
+  /** Demo mode only: a count derived from the demo dataset. */
   badge?: (data: BankingDataset, now: number, userId: string) => number | null
+  /** Live mode: the server count from GET /navigation/summary. */
+  serverBadge?: NavigationCount
   /** A count kept outside the banking records, such as this device's offline queue. */
   liveBadge?: { subscribe: (onChange: () => void) => () => void; getCount: (userId: string) => number }
   badgeLabel?: string
@@ -86,6 +90,13 @@ export function linkResolver(pages: Record<string, string>): (link: string) => s
 }
 
 export const PortalContext = createContext<PortalConfig | null>(null)
+
+/**
+ * Demo mode only: the loaded demo dataset, provided by the demo dashboard
+ * layout so shared shell parts (sidebar badges, account menu) never import the
+ * demo store. Always null in live mode.
+ */
+export const DemoDataContext = createContext<BankingDataset | null>(null)
 
 /** The portal the current page is rendered in. Available beneath DashboardLayout. */
 export function usePortal(): PortalConfig {

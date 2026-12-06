@@ -3,6 +3,7 @@ import { useMutation, useQueryClient, type QueryKey } from "@tanstack/react-quer
 
 import { apiErrorOf, unwrap } from "@/lib/query-client"
 import type { ApiResult } from "@/src/services/api-client"
+import { queryKeys } from "@/src/services/query-keys"
 
 /**
  * Runs API changes as TanStack Query mutations and, on success, invalidates
@@ -14,7 +15,8 @@ export function useApiAction(invalidate: readonly QueryKey[]) {
   const queryClient = useQueryClient()
   const { mutateAsync, isPending } = useMutation({
     mutationFn: (request: () => Promise<ApiResult<unknown>>) => unwrap(request()),
-    onSuccess: () => Promise.all(invalidate.map((queryKey) => queryClient.invalidateQueries({ queryKey }))),
+    // Sidebar badges are one small request, so every successful change refreshes them too.
+    onSuccess: () => Promise.all([...invalidate, queryKeys.navigation].map((queryKey) => queryClient.invalidateQueries({ queryKey }))),
   })
   const run = useCallback(
     async <T>(request: () => Promise<ApiResult<T>>): Promise<ApiResult<T>> => {

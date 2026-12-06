@@ -2,6 +2,7 @@ import { FlaskConical } from "lucide-react"
 import { Link, useLocation } from "react-router"
 
 import { GlobalSearch } from "@/components/dashboard/GlobalSearch"
+import { LiveGlobalSearch } from "@/components/dashboard/LiveGlobalSearch"
 import { IS_DEMO } from "@/src/services/app-mode"
 import { LiveNotificationBell } from "@/components/dashboard/LiveNotifications"
 import { NotificationBell } from "@/components/dashboard/NotificationBell"
@@ -58,8 +59,8 @@ export function DashboardHeader({ portal }: { portal: PortalConfig }) {
       </Breadcrumb>
 
       <div className="flex min-w-0 flex-1 justify-center px-1 xl:px-4">
-        {/* Global search covers demo banking records only. */}
-        {IS_DEMO && <GlobalSearch portal={portal} />}
+        {/* Demo: the demo dataset. Live: server list endpoints, scoped to the signed-in role. */}
+        {IS_DEMO ? <GlobalSearch portal={portal} /> : <LiveGlobalSearch portal={portal} />}
       </div>
 
       <div className="flex shrink-0 items-center gap-1 sm:gap-2">

@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react"
-import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { useState } from "react"
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Link, useSearchParams } from "react-router"
 import {
   CalendarCheck,
@@ -19,6 +19,7 @@ import {
 } from "lucide-react"
 
 import { AcknowledgmentDocument, AcknowledgmentPrintCopy } from "@/components/collector/AcknowledgmentDocument"
+import { ConfirmDialog } from "@/components/dashboard/ConfirmDialog"
 import { CashDeclaration } from "@/components/collector/CashDeclaration"
 import { DetailList } from "@/components/dashboard/DetailList"
 import { DetailSheet } from "@/components/dashboard/DetailSheet"
@@ -48,7 +49,7 @@ import { MAX_POSTING, parseCedisToPesewas } from "@/lib/banking-rules"
 import { downloadCsv, toCsv } from "@/lib/csv"
 import { formatDate, formatDateTime, formatGhs, fromDateTimeInputValue, toDateTimeInputValue } from "@/lib/format"
 import { apiErrorOf, unwrap } from "@/lib/query-client"
-import { cn } from "@/lib/utils"
+import { cn, matchesQuery } from "@/lib/utils"
 import { customerAccountsService, type CustomerRecord } from "@/src/services/customer-accounts.service"
 import {
   accraToday,
@@ -69,7 +70,7 @@ import { dueDay, loansService, LIVE_LOAN_STATUS } from "@/src/services/loans.ser
 import { queryKeys } from "@/src/services/query-keys"
 import { reconciliationService } from "@/src/services/reconciliation.service"
 import { useAuthStore } from "@/src/stores/authStore"
-import { isNetworkFailure, ownLiveQueue, unsynchronizedLiveCount, useLiveFieldQueueStore, type LiveQueuedRecord, type LiveQueueStatus } from "@/src/stores/liveFieldQueueStore"
+import { isNetworkFailure, ownLiveQueue, refusalGuidance, unsynchronizedLiveCount, useLiveFieldQueueStore, type LiveQueuedRecord, type LiveQueueStatus } from "@/src/stores/liveFieldQueueStore"
 import type { CollectionMethod } from "@/src/types/banking.types"
 
 /*
@@ -80,26 +81,6 @@ import type { CollectionMethod } from "@/src/types/banking.types"
  */
 
 const scheduled = (iso: string) => formatDate(Date.parse(`${iso}T12:00:00Z`))
-
-/** Sends this Collector's queued records when the browser reports the connection is back. */
-function useQueueAutoSync() {
-  const userId = useAuthStore((s) => s.user?.id)
-  const online = useOnlineStatus()
-  const queryClient = useQueryClient()
-  const pending = useLiveFieldQueueStore((s) => s.records.some((r) => r.ownerId === userId && r.status === "queued"))
-  useEffect(() => {
-    if (!online || !userId || !pending) return
-    void useLiveFieldQueueStore
-      .getState()
-      .synchronize(userId)
-      .then((summary) => {
-        if (summary.synchronized) {
-          toast.add({ title: `${summary.synchronized} saved record${summary.synchronized === 1 ? "" : "s"} sent to the bank`, type: "success" })
-          void Promise.all(FIELD_KEYS.map((queryKey) => queryClient.invalidateQueries({ queryKey })))
-        }
-      })
-  }, [online, userId, pending, queryClient])
-}
 
 function OfflineBanner() {
   const online = useOnlineStatus()
@@ -123,7 +104,6 @@ function OfflineBanner() {
 /* ------------------------------------------------------------- dashboard -- */
 
 export function LiveCollectorDashboardPage() {
-  useQueueAutoSync()
   const user = useAuthStore((s) => s.user)
   const today = accraToday()
   const summary = useQuery({ queryKey: queryKeys.field.daily({ date: today }), queryFn: () => unwrap(api.dailySummary({ date: today })) })
@@ -333,7 +313,6 @@ function Stepper({ step }: { step: Step }) {
  * offline synchronization can never create a second transaction.
  */
 export function LiveNewCollectionPage() {
-  useQueueAutoSync()
   const user = useAuthStore((s) => s.user)
   const { handleError } = useReauthentication()
   const [params] = useSearchParams()
@@ -369,7 +348,10 @@ export function LiveNewCollectionPage() {
     queryKey: queryKeys.customers.list({ mine: true, search, pageSize: 20 }),
     queryFn: () => unwrap(customerAccountsService.listCustomers({ page: 1, pageSize: 20, search: search.trim() || undefined, status: "active", sort: "name" })),
     enabled: step === 1,
+    // Offline, the search cannot reach the server: keep the last loaded list and filter it on the device.
+    placeholderData: keepPreviousData,
   })
+  const customerChoices = (customers.data?.customers ?? []).filter((c) => online || matchesQuery(search, c.fullName, c.reference, c.phone, c.area))
   const accounts = useQuery({ queryKey: queryKeys.customers.detail(customer?.id ?? ""), queryFn: () => unwrap(customerAccountsService.getCustomer(customer!.id)), enabled: Boolean(customer) })
   const visits = useQuery({
     queryKey: queryKeys.field.assignments({ customerId: customer?.id, status: "open", pageSize: 50 }),
@@ -473,7 +455,7 @@ export function LiveNewCollectionPage() {
             <SearchFilter value={search} onChange={setSearch} placeholder="Name, reference or phone" className="sm:w-full" />
             {customers.isError && <p className="mt-3 text-sm text-destructive">{apiErrorOf(customers.error).message}</p>}
             <ul className="mt-3 flex flex-col gap-2">
-              {(customers.data?.customers ?? []).map((c) => (
+              {customerChoices.map((c) => (
                 <li key={c.id}>
                   <button
                     type="button"
@@ -600,7 +582,7 @@ export function LiveNewCollectionPage() {
                 ...(draft.notes.trim() ? [{ label: "Notes", value: draft.notes.trim(), wide: true }] : []),
               ]}
             />
-            {!online && <p className="mt-3 rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-sm">You are offline. Submitting saves this collection on this device only, marked UNSYNCHRONIZED.</p>}
+            {!online && <p className="mt-3 rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-sm">You are offline. Submitting saves this collection on this device only: "Saved on this device (not sent)".</p>}
             <div className="mt-4 flex flex-wrap justify-between gap-2">
               <Button variant="secondary" size="lg" disabled={isPending} onClick={() => setStep(3)}>
                 Back
@@ -624,7 +606,7 @@ export function LiveNewCollectionPage() {
           </SectionCard>
         )}
         {step === 4 && outcome?.kind === "queued" && outcome.record.kind === "collection" && (
-          <SectionCard title="Saved on this device — UNSYNCHRONIZED" icon={CloudOff}>
+          <SectionCard title="Saved on this device (not sent)" icon={CloudOff}>
             <p className="mb-3 text-sm text-subtle-foreground">This collection has not been received by the bank and has no transaction reference. It is sent automatically when you reconnect, or from the Sync page.</p>
             <AcknowledgmentDocument details={unsynchronizedDetails(outcome.record.payload, outcome.record.label, user?.displayName ?? "")} institution={INSTITUTION} variant="live" />
             <Button size="lg" className="mt-4" onClick={reset}>
@@ -752,16 +734,35 @@ export function LiveDailySummaryPage() {
 
 /* ------------------------------------------------------------------ sync -- */
 
-const QUEUE_STATUS: Record<LiveQueueStatus, { label: string; tone: "warning" | "info" | "success" | "danger" | "neutral" }> = {
-  queued: { label: "Unsynchronized", tone: "warning" },
-  synchronizing: { label: "Sending…", tone: "info" },
-  synchronized: { label: "Received by the bank", tone: "success" },
-  failed: { label: "Failed — will retry", tone: "danger" },
-  requires_attention: { label: "Refused — needs review", tone: "danger" },
+type Tone = "warning" | "info" | "success" | "danger" | "neutral"
+/**
+ * The one status vocabulary for device records. A record saved on this device
+ * is never a receipt; once the bank accepts it, its server status is shown.
+ */
+const QUEUE_STATUS: Record<LiveQueueStatus, { label: string; tone: Tone }> = {
+  queued: { label: "Saved on this device (not sent)", tone: "warning" },
+  synchronizing: { label: "Sending", tone: "info" },
+  synchronized: { label: "Pending verification", tone: "info" },
+  failed: { label: "Saved on this device (not sent)", tone: "warning" },
+  requires_attention: { label: "Needs attention", tone: "danger" },
+}
+const SERVER_STATUS: Record<string, { label: string; tone: Tone }> = {
+  pending_verification: { label: "Pending verification", tone: "info" },
+  approved: { label: "Verified", tone: "success" },
+  rejected: { label: "Rejected", tone: "danger" },
+  reversed: { label: "Rejected", tone: "danger" },
+}
+
+/** Status of a device record; after synchronization, the collection's current status at the bank. */
+function QueueStatusBadge({ record }: { record: LiveQueuedRecord }) {
+  const collectionId = record.status === "synchronized" && record.kind === "collection" ? record.serverId : null
+  const server = useQuery({ queryKey: queryKeys.field.collection(collectionId ?? ""), queryFn: () => unwrap(api.getCollection(collectionId!)), enabled: Boolean(collectionId), staleTime: 30_000 })
+  if (record.status === "synchronized" && record.kind === "visit") return <StatusBadge status={{ label: "Visit recorded", tone: "success" }} />
+  const status = server.data ? (SERVER_STATUS[server.data.collection.status] ?? QUEUE_STATUS.synchronized) : QUEUE_STATUS[record.status]
+  return <StatusBadge status={status} />
 }
 
 export function LiveSyncPage() {
-  useQueueAutoSync()
   const user = useAuthStore((s) => s.user)
   const online = useOnlineStatus()
   const queryClient = useQueryClient()
@@ -769,6 +770,8 @@ export function LiveSyncPage() {
   const records = ownLiveQueue(useLiveFieldQueueStore((s) => s.records), user?.id)
   const synchronize = useLiveFieldQueueStore((s) => s.synchronize)
   const clearSynchronized = useLiveFieldQueueStore((s) => s.clearSynchronized)
+  const discard = useLiveFieldQueueStore((s) => s.discard)
+  const [discarding, setDiscarding] = useState<LiveQueuedRecord | null>(null)
   const [busy, setBusy] = useState(false)
   const [viewing, setViewing] = useState<LiveQueuedRecord | null>(null)
   const waiting = records.filter((r) => r.status !== "synchronized")
@@ -779,9 +782,10 @@ export function LiveSyncPage() {
     const s = await synchronize(user.id, { retry, ids })
     setBusy(false)
     void Promise.all(FIELD_KEYS.map((queryKey) => queryClient.invalidateQueries({ queryKey })))
+    void queryClient.invalidateQueries({ queryKey: queryKeys.navigation })
     toast.add({
-      title: s.synchronized ? `${s.synchronized} record${s.synchronized === 1 ? "" : "s"} received by the bank` : "Nothing was sent",
-      description: [s.failed && `${s.failed} failed (will retry)`, s.attention && `${s.attention} refused — review below`, s.stopped && "Stopped: check your connection or sign in again"].filter(Boolean).join(" · ") || undefined,
+      title: s.synchronized ? `${s.synchronized} record${s.synchronized === 1 ? "" : "s"} sent — pending verification` : "Nothing was sent",
+      description: [s.failed && `${s.failed} not sent (will retry automatically)`, s.attention && `${s.attention} need${s.attention === 1 ? "s" : ""} attention — review below`, s.stopped && "Stopped: check your connection or sign in again"].filter(Boolean).join(" · ") || undefined,
       type: s.failed || s.attention ? "warning" : "success",
     })
   }
@@ -794,7 +798,7 @@ export function LiveSyncPage() {
         actions={
           <>
             <Button size="lg" disabled={!online || busy || waiting.length === 0} onClick={() => void sync(true)}>
-              <RefreshCw aria-hidden="true" className={busy ? "animate-spin" : undefined} /> {busy ? "Sending…" : "Send all now"}
+              <RefreshCw aria-hidden="true" className={busy ? "animate-spin" : undefined} /> {busy ? "Sending…" : "Sync now"}
             </Button>
             <Button size="lg" variant="secondary" disabled={busy || records.length === waiting.length} onClick={() => user && clearSynchronized(user.id)}>
               Clear received
@@ -824,10 +828,24 @@ export function LiveSyncPage() {
                     {r.attempts ? ` · ${r.attempts} attempt${r.attempts === 1 ? "" : "s"}` : ""}
                     {r.officialReference ? ` · reference ${r.officialReference}` : ""}
                   </span>
-                  {r.lastError && r.status !== "synchronized" && <span className="mt-1 block text-xs text-destructive">{r.lastError}</span>}
+                  {r.status === "requires_attention" ? (
+                    <span className="mt-1 block text-xs">
+                      <span className="block text-destructive">{refusalGuidance(r).reason}</span>
+                      <span className="block text-subtle-foreground">Next step: {refusalGuidance(r).next}</span>
+                    </span>
+                  ) : (
+                    r.lastError &&
+                    r.status !== "synchronized" && (
+                      <span className="mt-1 block text-xs text-warning">
+                        {r.lastError}
+                        {r.status === "failed" && r.nextAttemptAt ? ` Next automatic try ${formatDateTime(Date.parse(r.nextAttemptAt))}.` : ""}
+                      </span>
+                    )
+                  )}
+                  {r.lastAttemptAt && <span className="block text-xs text-muted-foreground">Last attempt {formatDateTime(Date.parse(r.lastAttemptAt))}</span>}
                 </span>
                 <span className="flex shrink-0 flex-wrap items-center gap-2">
-                  <StatusBadge status={QUEUE_STATUS[r.status]} />
+                  <QueueStatusBadge record={r} />
                   {r.kind === "collection" && (
                     <Button size="sm" variant="secondary" onClick={() => setViewing(r)}>
                       View
@@ -835,8 +853,20 @@ export function LiveSyncPage() {
                   )}
                   {(r.status === "failed" || r.status === "requires_attention") && (
                     <Button size="sm" variant="secondary" disabled={!online || busy} onClick={() => void sync(true, [r.id])}>
-                      <RotateCw aria-hidden="true" /> Retry
+                      <RotateCw aria-hidden="true" /> {r.status === "failed" ? "Retry now" : "Try again"}
                     </Button>
+                  )}
+                  {r.status === "requires_attention" && (
+                    <>
+                      {r.kind === "collection" && (
+                        <Link to={`/collector/collections/new${r.payload.assignmentId ? `?assignment=${encodeURIComponent(r.payload.assignmentId)}` : ""}`} className={buttonVariants({ size: "sm", variant: "secondary" })}>
+                          Enter again
+                        </Link>
+                      )}
+                      <Button size="sm" variant="destructive" onClick={() => setDiscarding(r)}>
+                        Discard
+                      </Button>
+                    </>
                   )}
                 </span>
               </li>
@@ -844,7 +874,24 @@ export function LiveSyncPage() {
           </ul>
         )}
       </SectionCard>
-      <DetailSheet open={Boolean(viewing)} onClose={() => setViewing(null)} title={viewing?.officialReference ? `Collection ${viewing.officialReference}` : "Unsynchronized collection"}>
+      <ConfirmDialog
+        open={Boolean(discarding)}
+        onOpenChange={(open) => !open && setDiscarding(null)}
+        title="Discard this saved record?"
+        description={
+          discarding?.kind === "collection"
+            ? `The collection of ${formatGhs(discarding.payload.amountPesewas)} (${discarding.label}) will be removed from this device. The bank never received it, so the cash must still be accounted for at the branch.`
+            : "This visit will be removed from this device. The bank never received it."
+        }
+        confirmLabel="Discard record"
+        destructive
+        onConfirm={async () => {
+          if (user && discarding) discard(user.id, discarding.id)
+          setDiscarding(null)
+          return true
+        }}
+      />
+      <DetailSheet open={Boolean(viewing)} onClose={() => setViewing(null)} title={viewing?.officialReference ? `Collection ${viewing.officialReference}` : "Collection saved on this device (not sent)"}>
         {viewing?.kind === "collection" &&
           (viewing.serverId ? (
             <LiveAcknowledgment collectionId={viewing.serverId} />
