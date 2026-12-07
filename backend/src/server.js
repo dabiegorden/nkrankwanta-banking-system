@@ -15,8 +15,18 @@ import { apiLimiter, authRouteLimiters } from "./middleware/rate-limit.js";
 import { errorHandler, notFound } from "./middleware/error.js";
 import routes from "./routes/index.js";
 import { ensureDeviceKey } from "./services/device.service.js";
-import { startDeliveryWorker, stopDeliveryWorker } from "./services/banking-notification.service.js";
-import { startReminderScheduler, stopReminderScheduler } from "./services/reminder.service.js";
+import {
+  startDeliveryWorker,
+  stopDeliveryWorker,
+} from "./services/banking-notification.service.js";
+import {
+  startReminderScheduler,
+  stopReminderScheduler,
+} from "./services/reminder.service.js";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 export const app = express();
 
@@ -41,6 +51,18 @@ app.use(express.json({ limit: "100kb" }));
 app.use(express.urlencoded({ extended: false, limit: "100kb" }));
 
 app.use("/api", routes);
+// Unknown API paths stay JSON 404s instead of falling through to the web app.
+app.use("/api", notFound);
+
+// Single-domain production: serve the built frontend, and index.html for client-side routes.
+if (config.isProduction) {
+  const frontendDist = path.join(__dirname, "../../frontend/dist");
+  app.use(express.static(frontendDist));
+  app.get("/{*splat}", (_req, res) => {
+    res.sendFile(path.join(frontendDist, "index.html"));
+  });
+}
+
 app.use(notFound);
 app.use(errorHandler);
 
@@ -55,8 +77,10 @@ async function start() {
     );
   });
   // Opt-in background work (never under tests): notification retries and scheduled reminders.
-  if (startDeliveryWorker()) console.log("[server] Notification delivery worker enabled");
-  if (startReminderScheduler()) console.log("[server] Scheduled reminders enabled");
+  if (startDeliveryWorker())
+    console.log("[server] Notification delivery worker enabled");
+  if (startReminderScheduler())
+    console.log("[server] Scheduled reminders enabled");
   const shutdown = () => {
     stopDeliveryWorker();
     stopReminderScheduler();
