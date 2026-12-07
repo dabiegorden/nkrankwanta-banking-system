@@ -60,9 +60,9 @@ export function AuthVisual({
       <Link
         to="/"
         className="w-fit rounded-md outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
-        aria-label="Nkrankwanta Community Bank — homepage"
       >
         <BrandLogo showDescriptor />
+        <span className="sr-only"> — homepage</span>
       </Link>
 
       <div className="flex min-h-0 flex-1 items-center justify-center py-6">

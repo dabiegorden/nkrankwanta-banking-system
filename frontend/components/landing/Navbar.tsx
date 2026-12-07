@@ -42,9 +42,9 @@ export function Navbar() {
         <a
           href="#home"
           className="rounded-md outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
-          aria-label="Nkrankwanta Community Bank — back to top"
         >
           <BrandLogo />
+          <span className="sr-only"> — back to top</span>
         </a>
 
         <nav aria-label="Primary" className="hidden lg:block">

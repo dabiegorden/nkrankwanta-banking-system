@@ -99,6 +99,8 @@ export async function uploadKycDocument({ customerId, kind, body, contentType },
 }
 
 export async function listKycDocuments(customerId) {
+  // A malformed id cannot name a customer; checking first keeps Postgres type errors (500) out of the response.
+  if (!z.uuid().safeParse(customerId).success) throw new AppError(404, "NOT_FOUND", "The requested customer was not found.");
   const [exists] = await db.select({ id: customer.id }).from(customer).where(eq(customer.id, customerId)).limit(1);
   if (!exists) throw new AppError(404, "NOT_FOUND", "The requested customer was not found.");
   return { documents: await currentDocuments(customerId) };

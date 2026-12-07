@@ -45,9 +45,9 @@ export function AuthLayout({ title, variant, children }: AuthLayoutProps) {
           <Link
             to="/"
             className="rounded-md outline-none focus-visible:ring-3 focus-visible:ring-ring/50 lg:invisible"
-            aria-label="Nkrankwanta Community Bank — homepage"
           >
             <BrandLogo />
+            <span className="sr-only"> — homepage</span>
           </Link>
           <Link
             to="/"

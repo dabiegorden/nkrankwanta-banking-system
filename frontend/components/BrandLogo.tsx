@@ -54,9 +54,12 @@ export function BrandLogo({ className, showDescriptor = false }: BrandLogoProps)
         <span className="font-heading text-[0.95rem] font-bold tracking-tight text-foreground">
           Nkrankwanta
         </span>
+        {/* Keeps the words separate in the accessible text ("Nkrankwanta Community Bank"), so link names match it (WCAG 2.5.3). */}
+        <span className="sr-only"> </span>
         <span className="mt-1 text-[0.68rem] font-semibold tracking-[0.16em] text-subtle-foreground uppercase">
           Community Bank
         </span>
+        {showDescriptor && <span className="sr-only"> </span>}
         {showDescriptor && (
           <span className="mt-1.5 text-xs text-muted-foreground">
             Management System

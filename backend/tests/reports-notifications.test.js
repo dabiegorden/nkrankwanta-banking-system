@@ -377,11 +377,22 @@ test("retry limits, manual retry, backoff, concurrent workers and lease recovery
   assert.ok(notifications.nextRetryDelayMs(1, 600) >= 600_000, "Retry-After is honoured");
 
   const concurrent = await syntheticIntent("concurrent", { sms: false, process: false });
+  // Another due email to the same customer, as earlier failed attempts leave behind once their backoff elapses.
+  const bystander = await syntheticIntent("bystander", { sms: false, process: false });
   emailOutbox.clear();
-  await Promise.all([notifications.processDeliveries({ eventKeys: [concurrent.eventKey] }), notifications.processDeliveries({ eventKeys: [concurrent.eventKey] }), notifications.runDeliveryPass(50)]);
+  await Promise.all([
+    notifications.processDeliveries({ eventKeys: [concurrent.eventKey] }),
+    notifications.processDeliveries({ eventKeys: [concurrent.eventKey] }),
+    notifications.runDeliveryPass(50),
+    notifications.processDeliveries({ eventKeys: [bystander.eventKey] }),
+  ]);
   [row] = await concurrent.rows();
   assert.deepEqual([row.status, row.attempts], ["accepted", 1]);
-  assert.equal(emailOutbox.all().filter((m) => m.to === customers.a.email || m.to === people.cust1.email).length, 1, "one send despite three workers");
+  // Counted per delivery (idempotency key), not per address: the unscoped worker legitimately sends other due emails to this customer.
+  assert.equal(emailOutbox.all().filter((m) => m.idempotencyKey === concurrent.eventKey).length, 1, "one send despite three workers");
+  const [other] = await bystander.rows();
+  assert.deepEqual([other.status, other.attempts], ["accepted", 1]);
+  assert.equal(emailOutbox.all().filter((m) => m.idempotencyKey === bystander.eventKey).length, 1, "the other customer email is also sent exactly once");
 
   const stale = await syntheticIntent("stale", { process: false });
   await db

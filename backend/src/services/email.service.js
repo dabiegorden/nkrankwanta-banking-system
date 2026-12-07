@@ -53,7 +53,7 @@ export async function sendTemplatedEmail({ to, template, data, idempotencyKey })
       if (idempotencyKey) recentKeys.delete(idempotencyKey);
       return { status: "failed", reason };
     }
-    captured.push({ to, template, subject: message.subject, text: message.text, data, at: new Date() });
+    captured.push({ to, template, subject: message.subject, text: message.text, data, idempotencyKey: idempotencyKey ?? null, at: new Date() });
     return { status: "captured" };
   }
 
